@@ -63,14 +63,18 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
 
     private void Every(string name, int seconds, Func<Task<object>> read) => _ = Task.Run(async () =>
     {
+        int failures = 0;
         while (!stop.IsCancellationRequested)
         {
             try { Send(name, await read()); }
-            catch (Exception e) when (!stop.IsCancellationRequested) { Trace.WriteLine($"{name}: {e.Message}"); Fail(name, "No answer yet"); }
+            catch (Exception e) when (!stop.IsCancellationRequested) { failures++; Trace.WriteLine($"{name}: {e.GetType().Name}: {e.Message}"); Fail(name, "No answer yet"); }
             catch (OperationCanceledException) { return; }
-            if (!await Wait(seconds)) return;
+            if (!await Wait(RetryAfter(latest.ContainsKey(name), failures, seconds))) return;
         }
     });
+
+    /// <summary>A feed that has never been read gets three quick retries before settling to its interval.</summary>
+    internal static int RetryAfter(bool everRead, int failures, int interval) => !everRead && failures <= 3 ? Math.Min(10, interval) : interval;
 
     private async Task<bool> Wait(double seconds)
     {
@@ -132,10 +136,12 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
             {
                 string said = await Run(tool, "session", "messages", id, "--direction", "desc", "--limit", "3", "--role", "assistant", "--json");
                 using var messages = JsonDocument.Parse(said[said.IndexOf('{')..]);
-                string final = messages.RootElement.GetProperty("messages").EnumerateArray()
-                    .Select(m => Text(m, "content")).FirstOrDefault(c => c.Length > 0) ?? "";
-                var (line, asked) = LastWord(final);
-                asks[id] = ask = (ended, line, asked);
+                // A message can be nothing but thinking or a tool call. An older one gives the line, but its question is stale.
+                var (line, asked, age) = messages.RootElement.GetProperty("messages").EnumerateArray()
+                    .Select(m => Text(m, "content")).Where(c => c.Length > 0)
+                    .Select((c, i) => { var (l, a) = LastWord(c); return (Line: l, Asked: a, Age: i); })
+                    .FirstOrDefault(w => w.Line.Length > 0);
+                asks[id] = ask = (ended, line ?? "", asked && age == 0);
             }
             string agent = Text(s, "agent"), name = Text(s, "display_name");
             if (name.Length == 0) name = OneLine(Text(s, "first_message"));
@@ -149,21 +155,64 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
         return waiting.OrderByDescending(w => w.Asked).ThenByDescending(w => w.At).Select(w => w.Row).ToArray();
     }
 
-    /// <summary>The question a message ends on, or its closing line when it doesn't ask anything.</summary>
+    /// <summary>
+    /// The question a message ends on, or its closing line when it doesn't ask anything. Only a question put to
+    /// the reader counts: not one that is quoted, described or answered. A missed question beats a false one.
+    /// </summary>
     internal static (string Line, bool Asked) LastWord(string message)
     {
-        string[] lines = [.. CodeBlock().Replace(message, "").Split('\n').Select(OneLine).Where(l => l.Length > 0)];
+        string text = CodeBlock().Replace(ToolCall().Replace(Thinking().Replace(message.Replace("\r", ""), ""), ""), "");
+        var lines = text.Split('\n').Where(l => !l.TrimStart().StartsWith('>'))
+            .Select(l => (Text: OneLine(CodeSpan().Replace(l, m => m.Value.Replace('?', Hidden))), Item: ListItem().IsMatch(l)))
+            .Where(l => l.Text.Length > 0).ToArray();
         if (lines.Length == 0) return ("", false);
-        foreach (string line in lines.TakeLast(4).Reverse())
+        // The last line, and when that is a list of options or an aside, back to the line that introduces it.
+        for (int i = lines.Length - 1; i >= Math.Max(0, lines.Length - 6); i--)
         {
-            int mark = line.LastIndexOf('?');
-            if (mark < 0) continue;
-            int start = line.LastIndexOfAny(['.', '!', '?'], Math.Max(0, mark - 1));
-            while (start > 0 && start + 1 < line.Length && line[start + 1] != ' ') start = line.LastIndexOfAny(['.', '!', '?'], start - 1);
-            return (Short(line[(start + 1)..(mark + 1)].Trim(), 170), true);
+            if (Question(lines[i].Text) is { } question) return (Short(question.Replace(Hidden, '?'), 170), true);
+            if (!lines[i].Item && !Aside().IsMatch(lines[i].Text)) break;
         }
-        return (Short(lines[^1], 170), false);
+        return (Short(lines[^1].Text.Replace(Hidden, '?'), 170), false);
     }
+
+    private const char Hidden = '\u0001';
+
+    private static string? Question(string line)
+    {
+        // Same length as the line, so positions found here hold in the line itself.
+        string bare = Quoted().Replace(line, m => new string('_', m.Length));
+        int end = bare.Length;
+        foreach (int start in SentenceBreak().Matches(bare).Select(m => m.Index + m.Length).Reverse().Append(0))
+        {
+            string sentence = bare[start..end].TrimEnd(' ', ')', '*', '_');
+            if (sentence.EndsWith('?') && !Answered().IsMatch(bare[end..]) && (DirectAsk().IsMatch(sentence) || ShortAsk().IsMatch(sentence)
+                || (OpenAsk().IsMatch(sentence) && Personal().IsMatch(sentence))))
+                return line[start..(start + sentence.Length)].TrimStart('(', ' ');
+            end = start;
+        }
+        return null;
+    }
+
+    // What may come before the asking words: "So, ...", "One question: ...", "After that, ...".
+    private const string Lead = @"^\(?(?:(?:and|so|also|or|but|then|now|ok|okay)[, ]+)?(?:(?:one |last |quick |my )?question(?: for you)?: |[^,:?]{0,90}, (?:and |or |so |then )?)?";
+
+    [GeneratedRegex(Lead + @"(?:do you|would you|should (?:i|we)|shall (?:i|we)|(?:can|may|could) i|(?:can|could|will) you|are you|did you|have you|want me|you want|do (?:i|we)|(?:is it )?ok(?:ay)? (?:if|to)|would it help|any objection)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex DirectAsk();
+    [GeneratedRegex(Lead + @"(?:which|what|how|where|when|who|is that|is this|is it|does that|does this|are those|are these|any)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex OpenAsk();
+    [GeneratedRegex(@"^(?:sounds? good|proceed|go ahead|ready|ok|okay|thoughts|which (?:one|option))\?$", RegexOptions.IgnoreCase)] private static partial Regex ShortAsk();
+    [GeneratedRegex(@"\b(?:you|your|I|me|my|we|us|our)\b", RegexOptions.IgnoreCase)] private static partial Regex Personal();
+    [GeneratedRegex(@"^[\s)*_]*(?:because|yes|no|not |the answer)\b", RegexOptions.IgnoreCase)] private static partial Regex Answered();
+    [GeneratedRegex(@"(?<=[.!?][)*_]{0,3})\s+")] private static partial Regex SentenceBreak();
+    // An opening quote that never closes hides the rest of the line.
+    [GeneratedRegex(@"""[^""]*(?:""|$)|“[^”]*(?:”|$)|‘[^’]*(?:’|$)")] private static partial Regex Quoted();
+    [GeneratedRegex(@"`[^`]*`")] private static partial Regex CodeSpan();
+    [GeneratedRegex(@"^\s*(?:[-*+]|\d+[.)])\s")] private static partial Regex ListItem();
+    [GeneratedRegex(@"^(?:\(|if (?:not|so|yes)\b|otherwise\b|either way\b)", RegexOptions.IgnoreCase)] private static partial Regex Aside();
+    [GeneratedRegex(@"\[Thinking\].*?(?:\[/Thinking\]|$)", RegexOptions.Singleline)] private static partial Regex Thinking();
+    // agentsview writes a tool call into the message as a tagged line followed by its input.
+    [GeneratedRegex(@"^\[(?:Bash|Read|Write|Edit|Grep|Glob|Task|Agent|Skill|Tool)\b[^\n]*\]$.*", RegexOptions.Multiline | RegexOptions.Singleline)]
+    private static partial Regex ToolCall();
 
     private static string OneLine(string s) => Spaces().Replace(Markup().Replace(s, "$1"), " ").Trim(' ', '-', '*', '#', '>', '`');
     private static string Short(string s, int most) => s.Length <= most ? s : s[..(most - 1)].TrimEnd() + "…";
@@ -175,24 +224,31 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
 
     private async Task<object> PullRequests()
     {
+        // Two small queries: asking for checks and mergeability on all 60 is several times slower than on the 4 shown.
         string search = "is:pr is:open archived:false sort:updated-desc " + string.Join(' ', layout.PullRequestOwners!.Select(o => "user:" + o));
-        const string query = "query($q:String!){search(type:ISSUE,first:60,query:$q){nodes{... on PullRequest{number title url updatedAt isDraft " +
-            "mergeable reviewDecision headRefName author{login} repository{name} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}";
-        using var document = JsonDocument.Parse(await Run("gh", "api", "graphql", "-f", "query=" + query, "-f", "q=" + search));
-        var mine = document.RootElement.GetProperty("data").GetProperty("search").GetProperty("nodes").EnumerateArray()
-            .Where(p => !Regex.IsMatch(Text(p, "headRefName"), "^(renovate|dependabot)/")).ToArray();
-        return new
-        {
-            total = mine.Length,
-            list = mine.Take(4).Select(p => new
-            {
-                repo = Text(p.GetProperty("repository"), "name"), n = p.GetProperty("number").GetInt32(), title = Text(p, "title"),
-                url = Text(p, "url"), updated = Text(p, "updatedAt"), state = PullRequestState(p),
-            }),
-        };
+        const string find = "query($q:String!){search(type:ISSUE,first:60,query:$q){nodes{... on PullRequest{id headRefName}}}}";
+        const string read = "query($ids:[ID!]!){nodes(ids:$ids){... on PullRequest{number title url updatedAt isDraft " +
+            "mergeable reviewDecision repository{name} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}";
+        using var found = JsonDocument.Parse(await Run("gh", "api", "graphql", "-f", "query=" + find, "-f", "q=" + search));
+        var mine = found.RootElement.GetProperty("data").GetProperty("search").GetProperty("nodes").EnumerateArray()
+            .Where(p => !Regex.IsMatch(Text(p, "headRefName"), "^(renovate|dependabot)/")).Select(p => Text(p, "id")).ToArray();
+        if (mine.Length == 0) return new { total = 0, list = Array.Empty<object>() };
+        using var shown = JsonDocument.Parse(await Run("gh", ["api", "graphql", "-f", "query=" + read, .. mine.Take(4).SelectMany(id => new[] { "-f", "ids[]=" + id })]));
+        return PullRequestCard(mine.Length, shown.RootElement.GetProperty("data").GetProperty("nodes"));
     }
 
-    private static string PullRequestState(JsonElement p)
+    /// <summary>The card's data. It is read in full here, because it is sent after the JSON document is gone.</summary>
+    internal static object PullRequestCard(int total, JsonElement nodes) => new
+    {
+        total,
+        list = nodes.EnumerateArray().Select(p => new
+        {
+            repo = Text(p.GetProperty("repository"), "name"), n = p.GetProperty("number").GetInt32(), title = Text(p, "title"),
+            url = Text(p, "url"), updated = Text(p, "updatedAt"), state = PullRequestState(p),
+        }).ToArray(),
+    };
+
+    internal static string PullRequestState(JsonElement p)
     {
         var rollup = p.GetProperty("commits").GetProperty("nodes").EnumerateArray().Select(n => n.GetProperty("commit").GetProperty("statusCheckRollup"))
             .FirstOrDefault(r => r.ValueKind == JsonValueKind.Object);
@@ -227,6 +283,7 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
     private async Task Drives()
     {
         string script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "drives.py"));
+        int failures = 0;
         do
         {
             try
@@ -247,23 +304,26 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
             catch (Exception e) when (e is Win32Exception or IOException or JsonException or InvalidOperationException) { Trace.WriteLine("drives: " + e.Message); }
             catch (OperationCanceledException) { return; }
             finally { if (driveReader is { } reader) { Kill(reader); driveReader = null; } }
+            failures++;
             Fail("drives", "No answer yet");
         }
-        while (await Wait(60));
+        while (await Wait(RetryAfter(latest.ContainsKey("drives"), failures, 60)));
     }
 
     // ---- calendar
 
     private async Task Calendar()
     {
+        int failures = 0;
         while (!stop.IsCancellationRequested)
         {
             string[] addresses = CalendarAddresses.Load();
             if (addresses.Length > 0)
                 try { Send("calendar", new { events = await CalendarReader.Read(Http, addresses, stop.Token) }); }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
-                catch (Exception e) { Trace.WriteLine("calendar: " + e.GetType().Name); Fail("calendar", "No answer yet"); }
-            try { await calendarNow.WaitAsync(TimeSpan.FromMinutes(10), stop.Token); } catch (OperationCanceledException) { return; }
+                catch (Exception e) { failures++; Trace.WriteLine("calendar: " + e.GetType().Name); Fail("calendar", "No answer yet"); }
+            int pause = addresses.Length > 0 ? RetryAfter(latest.ContainsKey("calendar"), failures, 600) : 600;
+            try { await calendarNow.WaitAsync(TimeSpan.FromSeconds(pause), stop.Token); } catch (OperationCanceledException) { return; }
         }
     }
 
