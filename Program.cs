@@ -50,6 +50,7 @@ internal sealed class LayoutSettings
     public string? DriveHost { get; set; }
     public string[]? PullRequestOwners { get; set; }
     public bool Agents { get; set; }
+    public string? AgentsView { get; set; }
 
     internal double BackdropOpacity(uint idleMilliseconds, bool hovering)
     {
