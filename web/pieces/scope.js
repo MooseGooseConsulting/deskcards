@@ -1,10 +1,12 @@
 // Phosphor scope: a beam sweeps left to right and its old trace fades like a tube's.
 // Give it readings as they arrive; it draws the beam smoothly between them.
+// Put the canvas in a <div class="scope"> for the tube and its grid.
 //
 //   const s = scope(canvas, ["125,255,176", "143,162,255"]); s.push([0.4, 0.2]); s.frame(t, dt);
 import { clamp, ease, fit, grown, lerp } from "../kit.js";
 
 export function scope(c, inks, { sweepSeconds = 8 } = {}) {
+  c.classList.add("scope-c");
   const g = c.getContext("2d");
   const want = inks.map(() => 0), is = inks.map(() => 0), last = inks.map(() => null);
   let x = 0;

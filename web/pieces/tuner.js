@@ -7,6 +7,7 @@ import { clamp, clock, ease, el, lerp, minutesNow, since } from "../kit.js";
 const PPM = 2.7, SPAN = 2880, NEEDLE = 0.27;
 
 export function tuner(host, { empty = "Nothing else on the calendar", now: time = () => new Date() } = {}) {
+  host.classList.add("tn");
   const head = el("div", "tn-head", host), a = el("div", "tn-now", head), b = el("div", "tn-next", head);
   const nowLabel = el("small", "", a), nowTime = el("b", "", a);
   const nextLabel = el("small", "", b), nextTitle = el("b", "", b), nextIn = el("span", "tn-in", b);

@@ -36,6 +36,7 @@ export function waiting(host, { most = 4, open } = {}) {
 }
 
 export function island(host, { most = 4, open } = {}) {
+  host.classList.add("isl-host");
   const isl = el("div", "isl", host), pill = el("div", "isl-pill", isl);
   isl.style.transition = `width .7s ${SPRING},height .7s ${SPRING},border-radius .5s`;
   el("span", "isl-dot", pill);
@@ -58,6 +59,7 @@ export function island(host, { most = 4, open } = {}) {
         r.addEventListener("click", () => open?.(w));
         return r;
       }));
+      if (isl.classList.contains("open")) set(true); // fit the new rows
     },
     show(v) { host.classList.toggle("on", v); if (!v) set(false); },
     spring: set,

@@ -146,7 +146,7 @@ class Spring {
     }
 }
 const STYLE = `
-.dayring{position:relative;width:100%;aspect-ratio:1;user-select:none;-webkit-user-select:none;container-type:inline-size}
+.dayring{position:relative;width:100%;aspect-ratio:1;user-select:none;-webkit-user-select:none;container-type:inline-size;font-family:var(--sans,system-ui,sans-serif);line-height:1.4}
 .dayring canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y;cursor:crosshair}
 .dayring-mid{position:absolute;left:50%;top:50%;width:48%;transform:translate(-50%,-50%);text-align:center;display:grid;gap:1.1cqw;justify-items:center;pointer-events:none;font-variant-numeric:tabular-nums}
 .dayring-mid>*{margin:0;max-width:100%}
