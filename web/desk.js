@@ -67,7 +67,7 @@ const show = {
       row.title.textContent = p.title; row.small.textContent = `${p.repo} #${p.n}, ${since(Date.now() - new Date(p.updated))} ago`;
       row.flap(p.state); row.st.className = `pr-st ${PR_TONE[p.state] ?? ""}`;
     });
-    meta("prs").textContent = `${d.total} open`;
+    meta("prs").textContent = d.note ?? `${d.total} open`;
   },
   drives(d) {
     drives.set(d);

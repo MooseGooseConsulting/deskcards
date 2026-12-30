@@ -14,8 +14,8 @@ It is off until `Desktop` is `true` in the settings file, or you tick **Desktop*
 | --- | --- |
 | Day ring and day tuner | Private iCalendar addresses. Tray menu, **Connect a calendar…**; they are kept in Windows Credential Manager |
 | To do | `{Station}/api/feeds/todos` |
-| Waiting on you | Coding agents that have stopped on your turn, read from a running [agentsview](https://github.com/kenn-io/agentsview) server. DeskCards doesn't start it |
-| Pull requests | The signed-in `gh` command. Renovate and Dependabot are left out |
+| Waiting on you | Coding agents that have stopped on your turn, read from a running [agentsview](https://github.com/kenn-io/agentsview) server. DeskCards doesn't start it, and can't read one that requires a token |
+| Pull requests | GitHub, with [a token from Windows Credential Manager](#github-token). Renovate and Dependabot are left out |
 | Drives | `drives.py`, run over `ssh` on the ZFS machine. Needs key sign-in, Python 3 and `smartctl` there |
 | GPUs | This PC's NVIDIA card, and `{Station}/api/feeds/{RackFeed}` for another machine's |
 
@@ -24,6 +24,15 @@ The away view stays down during a full-screen game or slideshow, on the lock scr
 The page is `web/index.html`. Served over http in a browser it runs on sample data: press `A` for the away view and `D` for the desktop. 
 
 The pieces are made to be reused elsewhere: `web/gallery.html` shows each one live with its states and the code to use it, and `web/pieces/README.md` lists their data. To look at either page, run `python -m http.server` in `web`.
+
+### GitHub token
+
+The pull request card uses the first of these it finds in Windows Credential Manager:
+
+1. A generic credential named `DeskCards GitHub` with a token as its password. Add it in Credential Manager under **Windows Credentials**, **Add a generic credential**. The token needs read access to the pull requests, checks and commit statuses of the repositories to watch.
+2. The long-lived one `gh` stores. From `gh` 2.108, sign in with `gh auth login --no-expiring` to get one.
+
+`gh`'s expiring tokens, its default since 2.108, are not read, because only `gh` can renew them. Neither is a token `gh` keeps in its `hosts.yml` file.
 
 ## Small monitor cards
 
