@@ -16,7 +16,8 @@ namespace DeskCards;
 
 /// <summary>
 /// Reads the live data and hands it to the page as small JSON messages. Addresses, host names and account
-/// names come from layout.json, never from the source. A feed that isn't set up stays silent.
+/// names come from layout.json, never from the source, apart from agentsview's usual address on this PC.
+/// A feed that isn't set up stays silent.
 /// </summary>
 internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) : IDisposable
 {
@@ -40,7 +41,7 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
             Every("todos", 60, async () => await Json($"{station}/api/feeds/todos"));
             if (layout.RackFeed is { } rack) Every("rack", 30, async () => Rack(await Json($"{station}/api/feeds/{rack}")));
         }
-        if (layout.Agents) Every("agents", 30, Agents);
+        if (layout.Agents) WatchAgents();
         if (layout.PullRequestOwners is { Length: > 0 }) Every("prs", 180, PullRequests);
         if (layout.DriveHost is not null) _ = Drives();
         _ = Gpu();
@@ -116,28 +117,77 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
         try { process.Kill(true); } catch (Exception e) when (e is InvalidOperationException or Win32Exception) { }
     }
 
-    // ---- agents stopped on your turn, from the local agentsview archive
+    // ---- agents stopped on your turn, from the local agentsview server
 
     private readonly Dictionary<string, (string Ended, string Ask, bool Asked)> asks = [];
+    private readonly SemaphoreSlim agentsNow = new(0, 1);
+    private string AgentsView => (layout.AgentsView ?? "http://127.0.0.1:8080").TrimEnd('/');
+
+    /// <summary>Reads when agentsview says something changed, and every <paramref name="poll"/> seconds in case it doesn't.</summary>
+    internal void WatchAgents(int poll = 120, double gap = 30, double reconnect = 10)
+    {
+        _ = Task.Run(() => ReadAgents(poll, gap));
+        _ = Task.Run(() => ListenForChanges(reconnect));
+    }
+
+    // The page greys the card when it is 5 minutes old, and sessions leave the 12 hours without any event.
+    private async Task ReadAgents(int poll, double gap)
+    {
+        int failures = 0;
+        while (!stop.IsCancellationRequested)
+        {
+            try { Send("agents", await Agents()); }
+            catch (Exception e) when (!stop.IsCancellationRequested) { failures++; Trace.WriteLine($"agents: {e.GetType().Name}: {e.Message}"); Fail("agents", "No answer yet"); }
+            catch (OperationCanceledException) { return; }
+            int pause = RetryAfter(latest.ContainsKey("agents"), failures, poll);
+            // Busy agents report changes every few seconds, so a change is held until the gap is over.
+            double held = Math.Min(gap, pause);
+            if (!await Wait(held)) return;
+            try { await agentsNow.WaitAsync(TimeSpan.FromSeconds(pause - held), stop.Token); }
+            catch (OperationCanceledException) { return; }
+        }
+    }
+
+    private async Task ListenForChanges(double reconnect)
+    {
+        do
+        {
+            try
+            {
+                using var response = await Http.GetAsync($"{AgentsView}/api/v1/events", HttpCompletionOption.ResponseHeadersRead, stop.Token);
+                response.EnsureSuccessStatusCode();
+                using var stream = new StreamReader(await response.Content.ReadAsStreamAsync(stop.Token));
+                using var quiet = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                while (true)
+                {
+                    quiet.CancelAfter(TimeSpan.FromSeconds(90)); // a heartbeat is due every 30
+                    if (await stream.ReadLineAsync(quiet.Token) is not { } line) break;
+                    // "Ready" covers whatever changed while there was no stream.
+                    if (line is "event: events_ready" or "event: data_changed")
+                        try { agentsNow.Release(); } catch (SemaphoreFullException) { }
+                }
+            }
+            catch (Exception e) when (!stop.IsCancellationRequested) { Trace.WriteLine($"agents events: {e.GetType().Name}: {e.Message}"); }
+            catch (OperationCanceledException) { return; }
+        }
+        while (await Wait(reconnect));
+    }
 
     private async Task<object> Agents()
     {
-        string tool = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", "agentsview.exe");
-        if (!File.Exists(tool)) tool = "agentsview";
-        string text = await Run(tool, "session", "list", "--since", "12h", "--limit", "100", "--json");
-        using var document = JsonDocument.Parse(text[text.IndexOf('{')..]);
+        string since = DateTime.UtcNow.AddHours(-12).ToString("s") + "Z";
+        var list = await Json($"{AgentsView}/api/v1/sessions?active_since={since}&limit=100");
         var waiting = new List<(DateTimeOffset At, bool Asked, object Row)>();
-        foreach (var s in document.RootElement.GetProperty("sessions").EnumerateArray()
+        foreach (var s in list.GetProperty("sessions").EnumerateArray()
             .Where(s => Text(s, "termination_status") == "awaiting_user" && !Flag(s, "is_automated"))
             .OrderByDescending(s => Text(s, "ended_at"), StringComparer.Ordinal).Take(12))
         {
             string id = Text(s, "id"), ended = Text(s, "ended_at");
             if (!asks.TryGetValue(id, out var ask) || ask.Ended != ended)
             {
-                string said = await Run(tool, "session", "messages", id, "--direction", "desc", "--limit", "3", "--role", "assistant", "--json");
-                using var messages = JsonDocument.Parse(said[said.IndexOf('{')..]);
+                var said = await Json($"{AgentsView}/api/v1/sessions/{Uri.EscapeDataString(id)}/messages?direction=desc&limit=3&roles=assistant");
                 // A message can be nothing but thinking or a tool call. An older one gives the line, but its question is stale.
-                var (line, asked, age) = messages.RootElement.GetProperty("messages").EnumerateArray()
+                var (line, asked, age) = said.GetProperty("messages").EnumerateArray()
                     .Select(m => Text(m, "content")).Where(c => c.Length > 0)
                     .Select((c, i) => { var (l, a) = LastWord(c); return (Line: l, Asked: a, Age: i); })
                     .FirstOrDefault(w => w.Line.Length > 0);
@@ -149,11 +199,15 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
             waiting.Add((at, ask.Asked, new
             {
                 id = $"{id} {ended}", name = Short(name, 70), from = agent.Length == 0 ? "" : char.ToUpperInvariant(agent[0]) + agent[1..],
-                ask = ask.Ask, asked = ask.Asked, since = at.ToUnixTimeMilliseconds(), url = Text(s, "web_url"),
+                ask = ask.Ask, asked = ask.Asked, since = at.ToUnixTimeMilliseconds(), url = SessionPage(AgentsView, id),
             }));
         }
         return waiting.OrderByDescending(w => w.Asked).ThenByDescending(w => w.At).Select(w => w.Row).ToArray();
     }
+
+    /// <summary>The session's page. An agent prefix, as in "codex:123", is a path segment of its own there.</summary>
+    internal static string SessionPage(string server, string id) =>
+        $"{server}/sessions/{string.Join('/', id.Split(':', 2).Select(part => Uri.EscapeDataString(part).Replace("%3A", ":")))}";
 
     /// <summary>
     /// The question a message ends on, or its closing line when it doesn't ask anything. Only a question put to

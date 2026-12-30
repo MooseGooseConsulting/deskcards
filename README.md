@@ -14,7 +14,7 @@ It is off until `Desktop` is `true` in the settings file, or you tick **Desktop*
 | --- | --- |
 | Day ring and day tuner | Private iCalendar addresses. Tray menu, **Connect a calendar…**; they are kept in Windows Credential Manager |
 | To do | `{Station}/api/feeds/todos` |
-| Waiting on you | Coding agents that have stopped on your turn, from a local [agentsview](https://github.com/kenn-io/agentsview) archive |
+| Waiting on you | Coding agents that have stopped on your turn, read from a running [agentsview](https://github.com/kenn-io/agentsview) server. DeskCards doesn't start it |
 | Pull requests | The signed-in `gh` command. Renovate and Dependabot are left out |
 | Drives | `drives.py`, run over `ssh` on the ZFS machine. Needs key sign-in, Python 3 and `smartctl` there |
 | GPUs | This PC's NVIDIA card, and `{Station}/api/feeds/{RackFeed}` for another machine's |
@@ -89,6 +89,7 @@ Settings live in `%LOCALAPPDATA%\DeskCards\layout.json`:
 | `DriveHost` | `ssh` name of the machine with the drives |
 | `PullRequestOwners` | List of GitHub accounts to watch |
 | `Agents` | Show agents waiting on you |
+| `AgentsView` | Address of the agentsview server (`http://127.0.0.1:8080`) |
 
 ## How general is it?
 
