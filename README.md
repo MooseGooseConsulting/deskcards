@@ -21,7 +21,9 @@ It is off until `Desktop` is `true` in the settings file, or you tick **Desktop*
 
 The away view stays down during a full-screen game or slideshow, on the lock screen, and while a film or call is keeping the screen on. It counts only mouse and keyboard use, because some mice and controllers send signals all the time and Windows never sees the PC as idle.
 
-The page is `web/index.html`. Served over http in a browser it runs on sample data: press `A` for the away view and `D` for the desktop. The pieces it is made of are in `web/pieces`.
+The page is `web/index.html`. Served over http in a browser it runs on sample data: press `A` for the away view and `D` for the desktop. 
+
+The pieces are made to be reused elsewhere: `web/gallery.html` shows each one live with its states and the code to use it, and `web/pieces/README.md` lists their data. To look at either page, run `python -m http.server` in `web`.
 
 ## Small monitor cards
 

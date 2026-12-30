@@ -5,6 +5,7 @@
 import { el, fit, grown } from "../kit.js";
 
 export function headline(host, { hold = 7, family = "Geist" } = {}) {
+  host.classList.add("hl");
   const c = el("canvas", "hl-c", host), g = c.getContext("2d");
   const cap = el("p", "hl-cap", host);
   const off = document.createElement("canvas"), o = off.getContext("2d", { willReadFrequently: true });
@@ -55,6 +56,9 @@ export function headline(host, { hold = 7, family = "Geist" } = {}) {
     }
     still = 0;
   }
+
+  // A canvas doesn't ask for a web font by itself: draw again once it has arrived.
+  document.fonts.load(`800 40px ${family}`).then(() => shown && N && aim(shown.big), () => {});
 
   host.addEventListener("pointermove", (e) => {
     const r = c.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * w, y = ((e.clientY - r.top) / r.height) * h;

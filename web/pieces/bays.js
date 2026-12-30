@@ -30,6 +30,7 @@ export function bays(host) {
         s.fill.style.height = `${clamp(((d.temp ?? 20) - 20) / 40) * 100}%`;
         s.age.textContent = d.fault || (d.hours == null ? "" : d.hours > 8760 ? `${(d.hours / 8766).toFixed(1)} years` : `${Math.round(d.hours / 24)} days`);
         s.s.classList.toggle("bad", !!d.fault);
+        s.s.classList.toggle("warm", d.temp >= 50);
       }
       pools.replaceChildren(...ps.map((p) => {
         const r = el("div", "bay-pool" + (p.fault ? " bad" : "")), l = el("div", "bay-pl", r);

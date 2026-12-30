@@ -12,6 +12,7 @@ function noise(x, y) {
 }
 
 export function ditherBar(c, { cell = 5, ink = [241, 241, 244], hot = [255, 106, 36], hotAt = 0.9 } = {}) {
+  c.classList.add("dither");
   const g = c.getContext("2d"), buf = document.createElement("canvas"), b = buf.getContext("2d");
   let img, want = 0, is = 0, drawn = -1;
   return {
@@ -19,12 +20,12 @@ export function ditherBar(c, { cell = 5, ink = [241, 241, 244], hot = [255, 106,
     set(v) { want = clamp(v); },
     frame(t, dt) {
       is = lerp(is, want, ease(5, dt));
-      const before = c.width;
+      const before = `${c.width}x${c.height}`;
       fit(c, grown(c));
-      if (c.width === before && is < 0.004 && drawn === 0) return; // idle cards cost nothing
+      if (`${c.width}x${c.height}` === before && is < 0.004 && drawn === 0) return; // idle cards cost nothing
       const cw = Math.max(8, Math.round(c.offsetWidth / cell)), ch = Math.max(3, Math.round(c.offsetHeight / cell));
       if (buf.width !== cw || buf.height !== ch || !img) { buf.width = cw; buf.height = ch; img = b.createImageData(cw, ch); }
-      const px = img.data, edge = is * cw, fade = Math.min(edge, 26), [r, gr, bl] = is > hotAt ? hot : ink;
+      const px = img.data, edge = is < 0.004 ? 0 : is * cw, fade = Math.min(edge, 26), [r, gr, bl] = is > hotAt ? hot : ink;
       px.fill(0);
       for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
         const i = (y * cw + x) * 4;
