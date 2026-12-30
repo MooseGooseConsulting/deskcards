@@ -142,6 +142,17 @@ function age(k) {
     f.wasOld = old;
     return;
   }
+  if (k === "gpu" || k === "rack") {
+    // Both share one card, so each greys its own part. The rack's age goes in the header, this PC's on its own line.
+    if (!f?.data) return;
+    const old = stale(k), ago = `last heard ${since(Date.now() - f.at)} ago`;
+    for (const x of k === "gpu" ? [local] : [rackBox]) x.classList.toggle("old", old);
+    if (old && k === "gpu") localName.textContent = `${f.data.name}, ${ago}`;
+    if (old && k === "rack") { meta("gpus").textContent = `${f.data.name} ${ago}`; meta("gpus").classList.add("hot"); }
+    if (!old && f.wasOld && k === "rack") show.rack(f.data);
+    f.wasOld = old;
+    return;
+  }
   if (!card || !f) return;
   const old = f.data ? stale(k) : !!f.error;
   $(card).classList.toggle("stale", old);

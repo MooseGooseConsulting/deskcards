@@ -32,6 +32,7 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 
 .stale>:not(header){opacity:.4;filter:grayscale(1);transition:opacity .4s}
 .stale .pm{color:var(--hot)}
+.old{opacity:.4;filter:grayscale(1);transition:opacity .4s}
 
 .pr-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:center;width:100%;padding:9px 0}
 .pr-row+.pr-row{border-top:1.5px solid rgba(255,255,255,.1)}
