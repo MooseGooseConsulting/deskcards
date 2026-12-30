@@ -41,6 +41,15 @@ internal sealed class LayoutSettings
     public bool Topmost { get; set; } = true;
     public int ActiveOpacity { get; set; } = 50;
     public int Scale { get; set; } = 100;
+    public bool Desktop { get; set; }
+    public bool HideMonitors { get; set; }
+    public int IdleSeconds { get; set; } = 30;
+    public string? Station { get; set; }
+    public string? RackFeed { get; set; }
+    public string? RackName { get; set; }
+    public string? DriveHost { get; set; }
+    public string[]? PullRequestOwners { get; set; }
+    public bool Agents { get; set; }
 
     internal double BackdropOpacity(uint idleMilliseconds, bool hovering)
     {
@@ -69,6 +78,7 @@ internal sealed class WidgetHost
     private readonly SolidColorBrush boardInk = new(Color.FromRgb(17, 21, 29));
     private double backdropTarget;
     private readonly Window guide;
+    private Desk? desk;
     private readonly WidgetView[] meters;
     private readonly WidgetView shortcut;
     private readonly Forms.NotifyIcon tray;
@@ -85,6 +95,7 @@ internal sealed class WidgetHost
     private bool manuallyHidden;
     private bool streamHidden;
     private bool restoreAfterStream;
+    private int quietTicks;
 
     internal WidgetHost(Application app, bool preview, bool inspect, bool primary)
     {
@@ -93,7 +104,7 @@ internal sealed class WidgetHost
         this.inspect = inspect;
         streamActivity = preview ? null : new StreamActivity();
         state = preview ? MonitorState.Preview() : new MonitorState();
-        var power = preview ? null : new PowerMonitor();
+        PowerMonitor? power = null;
         layout = LoadLayout();
         boardInk.Opacity = backdropTarget = layout.BackdropOpacity(
             preview ? 90_000u : Native.IdleMilliseconds(), false);
@@ -146,7 +157,21 @@ internal sealed class WidgetHost
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add(monitorKey != 0 ? $"Show / hide monitors ({toggle})" : "Show / hide monitors",
             null, (_, _) => ToggleMonitors());
-        var idleItem = new Forms.ToolStripMenuItem("Reveal monitors after 30 seconds idle")
+        if (!preview)
+        {
+            var deskItem = new Forms.ToolStripMenuItem("Desktop") { Checked = layout.Desktop, CheckOnClick = true };
+            deskItem.CheckedChanged += (_, _) =>
+            {
+                layout.Desktop = deskItem.Checked;
+                if (layout.Desktop) StartDesk(); else { desk?.Dispose(); desk = null; }
+                SaveLayout();
+            };
+            menu.Items.Add(deskItem);
+            menu.Items.Add("Show the away view now", null, (_, _) => desk?.Rise());
+            menu.Items.Add("Connect a calendar…", null, (_, _) => { if (CalendarAddresses.Ask()) desk?.RefreshCalendar(); });
+            menu.Items.Add(new Forms.ToolStripSeparator());
+        }
+        var idleItem = new Forms.ToolStripMenuItem("Come up over apps after 30 seconds idle")
         { Checked = layout.Idle, Enabled = !preview, CheckOnClick = true };
         idleItem.CheckedChanged += (_, _) => { layout.Idle = idleItem.Checked; SaveLayout(); };
         menu.Items.Add(idleItem);
@@ -207,8 +232,15 @@ internal sealed class WidgetHost
         sampling = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         sampling.Tick += (_, _) =>
         {
+            // Nothing shows these readings while the monitor cards are hidden, so leave the hardware alone.
+            if (layout.HideMonitors && !board.IsVisible && detail?.IsVisible != true)
+            {
+                if (++quietTicks % 5 == 0) UpdateStreaming();
+                return;
+            }
             UpdateStreaming();
             if (!preview) state.Update();
+            power ??= preview ? null : new PowerMonitor();
             if (power is not null) state.UpdatePower(power.Latest);
             if (board.IsVisible) RefreshMonitors();
             if (detail?.IsVisible == true) RefreshDetails();
@@ -229,8 +261,11 @@ internal sealed class WidgetHost
         };
         Place(board, !preview && !primary);
         KeepOnScreen();
+        if (!preview && layout.Desktop) StartDesk();
+        app.Exit += (_, _) => desk?.Dispose();
+        manuallyHidden = layout.HideMonitors;
         UpdateStreaming(initial: true);
-        ShowMonitors(false);
+        if (!manuallyHidden) ShowMonitors(false);
         TraceGuide();
 
         void AddProfile(string label, ShortcutProfile? profile) =>
@@ -240,6 +275,20 @@ internal sealed class WidgetHost
                 if (!guide.IsVisible) ToggleGuide();
                 else RefreshGuide();
             });
+    }
+
+    private void StartDesk()
+    {
+        desk?.Dispose();
+        var next = desk = new Desk(layout);
+        // Explorer owns the desktop, and takes our window with it when it restarts. Come back once it has settled.
+        next.Lost += async () =>
+        {
+            await System.Threading.Tasks.Task.Delay(4000);
+            if (ReferenceEquals(desk, next) && layout.Desktop) StartDesk();
+        };
+        next.Show();
+        if (streamHidden) next.SetVisible(false);
     }
 
     internal static FrameworkElement MakeBoard(MonitorState state, bool preview, out WidgetView[] views)
@@ -346,7 +395,7 @@ internal sealed class WidgetHost
     {
         if (streamHidden) return;
         uint idleMilliseconds = preview ? 0u : Native.IdleMilliseconds();
-        bool idleNow = !preview && idleMilliseconds >= 30_000;
+        bool idleNow = !preview && desk is null && idleMilliseconds >= 30_000;
         if (!manuallyHidden && layout.Idle && idleNow && !wasIdle)
         {
             if (!board.IsVisible || !board.Topmost) ShowMonitors(true);
@@ -384,6 +433,7 @@ internal sealed class WidgetHost
         bool active = streamActivity?.IsActive() == true;
         if (active == streamHidden) return;
         streamHidden = active;
+        desk?.SetVisible(!active);
         if (active)
         {
             restoreAfterStream = initial || (board.IsVisible && !idleOwnsBoard);
@@ -625,10 +675,32 @@ internal static partial class Native
 
     internal static void RaiseTopmost(nint hwnd) => SetWindowPos(hwnd, new nint(-1), 0, 0, 0, 0, 0x13);
 
-    internal static uint IdleMilliseconds()
+    internal static uint IdleMilliseconds() => (uint)Math.Min(IdleWatch.Milliseconds, uint.MaxValue);
+
+    internal static uint SystemIdleMilliseconds()
     {
         LastInput input = new() { Size = (uint)Marshal.SizeOf<LastInput>() };
-        return GetLastInputInfo(ref input) ? unchecked((uint)Environment.TickCount - input.Tick) : 0;
+        if (!GetLastInputInfo(ref input)) return 0;
+        // Injected input can be stamped slightly ahead of the clock. That is activity, not weeks of idling.
+        int idle = unchecked(Environment.TickCount - (int)input.Tick);
+        return idle is < 0 and > -60_000 ? 0 : unchecked((uint)idle);
+    }
+
+    [DllImport("kernel32.dll")] private static extern nint OpenProcess(uint access, bool inherit, uint id);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(nint handle);
+    [DllImport("advapi32.dll")] private static extern bool OpenProcessToken(nint process, uint access, out nint token);
+
+    /// <summary>True when the window in front belongs to a process this one isn't allowed to look into.</summary>
+    internal static bool ForegroundIsElevated()
+    {
+        nint front = GetForegroundWindow();
+        if (front == 0 || GetWindowThreadProcessId(front, out uint id) == 0) return false;
+        nint process = OpenProcess(0x1000, false, id);
+        if (process == 0) return true;
+        bool readable = OpenProcessToken(process, 8, out nint token);
+        if (readable) CloseHandle(token);
+        CloseHandle(process);
+        return !readable;
     }
 
     internal static string? ForegroundProcess()
@@ -643,6 +715,88 @@ internal static partial class Native
 
     internal static void HideFromTaskbar(nint hwnd) =>
         SetWindowLongPtr(hwnd, -20, (GetWindowLongPtr(hwnd, -20) & ~0x00040000) | 0x00000080);
+
+    internal delegate void WinEvent(nint hook, uint what, nint hwnd, int item, int child, uint thread, uint time);
+    [DllImport("user32.dll")] internal static extern nint SetWinEventHook(uint first, uint last, nint module, WinEvent call, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] internal static extern bool UnhookWinEvent(nint hook);
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint which);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint hwnd, System.Text.StringBuilder name, int size);
+
+    internal static bool DesktopIsAbove(nint hwnd)
+    {
+        nint desktop = FindWindow("Progman", null);
+        if (desktop == 0) return false;
+        for (nint w = GetWindow(hwnd, 3); w != 0; w = GetWindow(w, 3)) if (w == desktop) return true;
+        return false;
+    }
+
+    internal static bool DesktopIsInFront()
+    {
+        var name = new System.Text.StringBuilder(64);
+        GetClassName(GetForegroundWindow(), name, 64);
+        return name.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+    }
+
+    // Windows ignores a plain request to go to the top from a program in the background. Passing through topmost works.
+    internal static void LiftAboveDesktop(nint hwnd)
+    {
+        RaiseTopmost(hwnd);
+        SetWindowPos(hwnd, new nint(-2), 0, 0, 0, 0, 0x0013);
+    }
+
+    // Owned by the desktop, a window never falls behind it on its own. Win+D still does it: see Desk.FollowDesktop.
+    internal static void RestOnDesktop(nint hwnd) => SetWindowLongPtr(hwnd, -8, FindWindow("Progman", null));
+
+    internal static void SendToBottom(nint hwnd) => SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x0013);
+
+    internal static void DropToBottom(nint hwnd)
+    {
+        SetWindowPos(hwnd, new nint(-2), 0, 0, 0, 0, 0x0013);
+        SendToBottom(hwnd);
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct Box { internal int Left, Top, Right, Bottom; }
+    private delegate bool WindowCheck(nint hwnd, nint state);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCheck check, nint state);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Box box);
+    [DllImport("user32.dll")] private static extern int GetWindowRgn(nint hwnd, nint region);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
+    [DllImport("gdi32.dll")] private static extern int GetRgnBox(nint region, out Box box);
+    [DllImport("gdi32.dll")] private static extern int OffsetRgn(nint region, int x, int y);
+    [DllImport("gdi32.dll")] internal static extern nint CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll")] internal static extern nint CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+    [DllImport("gdi32.dll")] internal static extern int CombineRgn(nint into, nint a, nint b, int how);
+    [DllImport("gdi32.dll")] internal static extern bool DeleteObject(nint handle);
+    [DllImport("user32.dll")] internal static extern int SetWindowRgn(nint hwnd, nint region, bool redraw);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegisterWindowMessageW")] internal static extern uint RegisterWindowMessage(string name);
+
+    /// <summary>True when the windows above this one leave no more than a sliver of it showing.</summary>
+    internal static bool IsCovered(nint window)
+    {
+        if (!GetWindowRect(window, out var mine)) return false;
+        nint left = CreateRectRgn(0, 0, 0, 0);
+        if (GetWindowRgn(window, left) == 0) { DeleteObject(left); return false; }
+        OffsetRgn(left, mine.Left, mine.Top);
+        // EnumWindows goes from the top down, so everything before this window is above it.
+        EnumWindows((hwnd, _) =>
+        {
+            if (hwnd == window) return false;
+            // See-through overlays let clicks pass, and cloaked windows belong to another desktop.
+            if (!IsWindowVisible(hwnd) || (WindowStyle(hwnd) & 0x20) != 0 || !GetWindowRect(hwnd, out var b)) return true;
+            if (DwmGetWindowAttribute(hwnd, 14, out int cloaked, 4) == 0 && cloaked != 0) return true;
+            nint over = CreateRectRgn(b.Left, b.Top, b.Right, b.Bottom);
+            CombineRgn(left, left, over, 4);
+            DeleteObject(over);
+            return true;
+        }, 0);
+        int kind = GetRgnBox(left, out var rest);
+        DeleteObject(left);
+        return kind <= 1 || rest.Right - rest.Left < 60 || rest.Bottom - rest.Top < 60;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint FindWindow(string className, string? title);
 
     internal static void MakePassive(nint hwnd) =>
         SetWindowLongPtr(hwnd, -20, (GetWindowLongPtr(hwnd, -20) & ~0x00040000) | 0x080000A0);

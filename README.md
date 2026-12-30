@@ -1,12 +1,38 @@
 # DeskCards
 
-Small always-on-top cards for the Windows desktop: network, CPU, RAM, disk, power and a keyboard shortcut guide.
+A live desktop for a big Windows monitor. The cards sit on the wallpaper behind your apps. Leave the PC alone for 30 seconds and the important ones come up over everything, large enough to read from across the room. Touch the mouse or keyboard and they go back.
+
+![The desktop, with sample data](docs/desktop-sample.jpg)
+
+![The away view, with sample data](docs/away-sample.jpg)
+
+## The desktop
+
+It is off until `Desktop` is `true` in the settings file, or you tick **Desktop** in the tray menu. Each card needs its own source; one without a source stays empty.
+
+| Card | Source |
+| --- | --- |
+| Day ring and day tuner | Private iCalendar addresses. Tray menu, **Connect a calendar…**; they are kept in Windows Credential Manager |
+| To do | `{Station}/api/feeds/todos` |
+| Waiting on you | Coding agents that have stopped on your turn, from a local [agentsview](https://github.com/kenn-io/agentsview) archive |
+| Pull requests | The signed-in `gh` command. Renovate and Dependabot are left out |
+| Drives | `drives.py`, run over `ssh` on the ZFS machine. Needs key sign-in, Python 3 and `smartctl` there |
+| GPUs | This PC's NVIDIA card, and `{Station}/api/feeds/{RackFeed}` for another machine's |
+
+The away view stays down during a full-screen game or slideshow, on the lock screen, and while a film or call is keeping the screen on. It counts only mouse and keyboard use, because some mice and controllers send signals all the time and Windows never sees the PC as idle.
+
+The page is `web/index.html`. Served over http in a browser it runs on sample data: press `A` for the away view and `D` for the desktop. 
+
+The pieces are made to be reused elsewhere: `web/gallery.html` shows each one live with its states and the code to use it, and `web/pieces/README.md` lists their data. To look at either page, run `python -m http.server` in `web`.
+
+## Small monitor cards
+
+Always-on-top cards for network, CPU, RAM, disk and power, and a keyboard shortcut guide.
 
 ![DeskCards sample](docs/deskcards-sample.png)
 
 The sample image uses made-up readings. The live app reads local hardware counters.
 
-## Cards
 
 - **Network**: a link-rate badge (wired or Wi-Fi), download and upload traffic in fixed-width columns, and link-change notices (dropped, restored, speed change). Multiple adapters are supported; the details window lists every adapter and recent changes. Traffic is a rolling average, so the numbers do not jump with every sample.
 - **CPU**: current load and the last 60 seconds of activity.
@@ -51,10 +77,18 @@ Settings live in `%LOCALAPPDATA%\DeskCards\layout.json`:
 | Key | Meaning |
 | --- | --- |
 | `Left`, `Top` | Saved card position, in device-independent pixels |
-| `Idle` | Reveal after 30 seconds idle |
+| `Idle` | Come up over apps when the PC is idle |
 | `Topmost` | Keep above other windows |
 | `ActiveOpacity` | Backdrop opacity while active (30–80) |
 | `Scale` | Card size: 75, 100, 125 or 150 |
+| `Desktop` | Show the desktop |
+| `HideMonitors` | Start with the small monitor cards hidden; their shortcut still shows them |
+| `IdleSeconds` | How long to wait before the away view comes up (30) |
+| `Station` | Base address of the to-do and GPU feeds |
+| `RackFeed`, `RackName` | The other machine's GPU feed, and the name to show for it |
+| `DriveHost` | `ssh` name of the machine with the drives |
+| `PullRequestOwners` | List of GitHub accounts to watch |
+| `Agents` | Show agents waiting on you |
 
 ## How general is it?
 
@@ -64,5 +98,7 @@ It uses standard Windows APIs and runs on any Windows 10/11 x64 machine with .NE
 - GPU power uses NVIDIA NVML. NVIDIA cards only.
 - Disk shows the drive that holds Windows.
 - Shortcut profiles are curated for Codex, Claude Desktop and Claude Code. Unknown apps show "No profile for this app".
+
+The desktop needs the Microsoft Edge WebView2 runtime, which Windows 11 includes. It uses the [Geist](https://github.com/vercel/geist-font) typeface, under the SIL Open Font License (`web/fonts/OFL.txt`).
 
 This is an early prototype. There is no installer yet.

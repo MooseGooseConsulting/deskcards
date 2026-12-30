@@ -123,17 +123,72 @@ internal sealed class PowerSensors : IDisposable
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
-    private static extern int nvmlInit_v2();
+    internal static extern int nvmlInit_v2();
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
-    private static extern int nvmlShutdown();
+    internal static extern int nvmlShutdown();
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
     private static extern int nvmlDeviceGetCount_v2(out uint count);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
-    private static extern int nvmlDeviceGetHandleByIndex_v2(uint index, out nint device);
+    internal static extern int nvmlDeviceGetHandleByIndex_v2(uint index, out nint device);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
-    private static extern int nvmlDeviceGetPowerUsage(nint device, out uint milliwatts);
+    internal static extern int nvmlDeviceGetPowerUsage(nint device, out uint milliwatts);
+}
+
+/// <summary>Load, power, memory and temperature of this PC's first NVIDIA GPU, quick enough to draw a live trace from.</summary>
+internal sealed class GpuReader : IDisposable
+{
+    [StructLayout(LayoutKind.Sequential)] private struct Load { internal uint Gpu, Memory; }
+    [StructLayout(LayoutKind.Sequential)] private struct Memory { internal ulong Total, Free, Used; }
+
+    private readonly bool started;
+    private readonly nint device;
+    private readonly string name = "";
+    private readonly double limit, total;
+
+    internal bool Works { get; }
+
+    internal GpuReader()
+    {
+        try
+        {
+            started = PowerSensors.nvmlInit_v2() == 0;
+            if (!started || PowerSensors.nvmlDeviceGetHandleByIndex_v2(0, out device) != 0) return;
+            byte[] text = new byte[96];
+            if (nvmlDeviceGetName(device, text, 96) == 0)
+                name = System.Text.Encoding.UTF8.GetString(text).TrimEnd('\0').Replace("NVIDIA ", "").Replace("GeForce ", "");
+            if (nvmlDeviceGetEnforcedPowerLimit(device, out uint milliwatts) == 0) limit = milliwatts / 1000d;
+            if (nvmlDeviceGetMemoryInfo(device, out var memory) == 0) total = memory.Total / 1073741824d;
+            Works = limit > 0 && Read() is not null;
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException) { }
+    }
+
+    internal object? Read()
+    {
+        if (nvmlDeviceGetUtilizationRates(device, out var load) != 0 || PowerSensors.nvmlDeviceGetPowerUsage(device, out uint power) != 0 ||
+            nvmlDeviceGetTemperature(device, 0, out uint temp) != 0 || nvmlDeviceGetMemoryInfo(device, out var memory) != 0) return null;
+        return new { name, load = load.Gpu, power = power / 1000d, limit, temp, used = memory.Used / 1073741824d, memory = total };
+    }
+
+    public void Dispose() { if (started) PowerSensors.nvmlShutdown(); }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetName(nint device, byte[] name, uint length);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetUtilizationRates(nint device, out Load load);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetMemoryInfo(nint device, out Memory memory);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetTemperature(nint device, uint sensor, out uint celsius);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetEnforcedPowerLimit(nint device, out uint milliwatts);
 }

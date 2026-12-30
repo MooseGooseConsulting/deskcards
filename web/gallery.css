@@ -1,0 +1,36 @@
+/* The page around the pieces, in the colours of the desktop's away view. The pieces' own styles are in pieces.css. */
+body{margin:0;padding:28px 24px 48px;background:#090a0e;color:var(--ink);font:24px/1.4 var(--sans)}
+h1{margin:0 0 24px;font:600 34px/1.1 var(--sans);letter-spacing:-.015em}
+main{display:grid;gap:24px;align-items:start;max-width:1700px;margin:0 auto}
+h1{max-width:1700px;margin-inline:auto}
+@media(min-width:3000px){main{grid-template-columns:1fr 1fr;max-width:none}h1{max-width:none}}
+.col{display:grid;gap:24px}
+section{display:grid;grid-template-columns:minmax(0,1fr) 560px;gap:24px;align-items:start;padding-bottom:24px;border-bottom:1.5px solid rgba(255,255,255,.1)}
+.col>section:last-child{border-bottom:0}
+@media(max-width:1500px){section{grid-template-columns:minmax(0,1fr)}}
+
+.card{border-radius:22px;background:#14151c;padding:22px 28px;overflow:hidden}
+.card.flush{padding:0}
+#flaps .host{width:fit-content;max-width:100%;margin:0 auto}
+.ring{max-width:940px;margin:0 auto}
+.word{margin-top:20px;font-size:28px;text-align:center}
+.word.ok .fl{color:var(--ok)}
+.word.hot .fl{color:var(--hot)}
+.tall{height:430px;padding-top:20px}
+.trace{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:22px}
+.trace .scope{height:260px}
+.read{margin:0;align-self:end;font:500 19px/1.3 var(--sans);color:#7dffb0}
+.read b{display:block;font:650 50px/1 var(--sans);letter-spacing:-.035em;font-variant-numeric:tabular-nums}
+.rack{display:grid;gap:11px}
+.rack>div{display:grid;grid-template-columns:90px minmax(0,1fr);gap:18px;align-items:center}
+.rack b{font:650 32px/1 var(--sans);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+
+aside h2{margin:0;font:600 28px/1.1 var(--sans);letter-spacing:-.015em}
+aside>p{margin:8px 0 14px;font:450 19px/1.45 var(--sans);color:var(--soft)}
+pre{margin:0;padding:14px 16px;border-radius:14px;background:#14151c;font:15.5px/1.5 var(--mono);color:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2;user-select:all}
+.controls{display:grid;gap:10px;margin-top:14px}
+.group{display:flex;flex-wrap:wrap;gap:8px}
+.group button{padding:6px 14px;border-radius:9px;background:rgba(255,255,255,.075);font:500 17px/1.3 var(--sans);color:var(--soft)}
+.group button:hover{background:rgba(255,255,255,.15)}
+.group button[aria-pressed=true]{background:var(--ink);color:#16111b}
+.controls input{width:100%;accent-color:var(--ink)}
