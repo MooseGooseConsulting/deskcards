@@ -24,8 +24,10 @@ ${script}
 </script>`;
 const loop = (name) => `let last = 0;
 requestAnimationFrame(function tick(now) {
-  ${name}.frame(now / 1000, Math.min((now - last) / 1000, 0.06));
-  last = now; requestAnimationFrame(tick);
+  const dt = Math.min((now - last) / 1000, 0.06);
+  ${name}.frame(now / 1000, dt);
+  last = now;
+  requestAnimationFrame(tick);
 });`;
 
 function about(id, name, good, code) {
@@ -66,18 +68,22 @@ const NONE = "No calendar connected";
   const controls = about("day-ring", "Day ring", "Seeing how the whole day is shaped and how long until the next thing, from across a room.", snippet(
     `<div id="ring" style="width:600px"></div>`,
     `import { DayRing } from "./pieces/day-ring.js";
-const at = (h, m = 0) => new Date(new Date().setHours(h, m, 0, 0));
+const at = (h, m = 0) =>
+  new Date(new Date().setHours(h, m, 0, 0));
 new DayRing(ring, { day: new Date(), events: [
-  { id: "1", title: "Deep work", start: at(9), end: at(11, 30), color: "#b7a0ff" },
+  { id: "1", title: "Deep work", color: "#b7a0ff",
+    start: at(9), end: at(11, 30) },
 ] });`));
-  const place = placeForZone(), sun = place ? sunDay(day, place) : null;
+  // Outside the zone table, a mid-latitude guess from the clock's offset keeps the daylight on.
+  const place = placeForZone() ?? { name: "your time zone", lat: 40, lon: -day.getTimezoneOffset() / 4 };
+  const sun = sunDay(day, place);
   const ring = new DayRing($("day-ring", ".ring"), { day, now, events, sun, face: "#14151c" });
   choose(controls, "Calendar", [
     ["Busy day", () => ring.set({ events, empty: null })],
     ["Nothing booked", () => ring.set({ events: [], empty: null })],
     ["No calendar", () => ring.set({ events: [], empty: NONE })],
   ]);
-  if (sun) choose(controls, "Daylight", [["Daylight", () => ring.set({ sun })], ["No daylight", () => ring.set({ sun: null })]]);
+  choose(controls, "Daylight", [["Daylight", () => ring.set({ sun })], ["No daylight", () => ring.set({ sun: null })]]);
 }
 
 // ---- day tuner
@@ -85,9 +91,11 @@ new DayRing(ring, { day: new Date(), events: [
   const controls = about("tuner", "Day tuner", "Looking ahead through today and tomorrow by dragging the dial; it drifts back to now when you let go.", snippet(
     `<div id="dial"></div>`,
     `import { tuner } from "./pieces/tuner.js";
-const at = (h, m = 0) => new Date(new Date().setHours(h, m, 0, 0));
+const at = (h, m = 0) =>
+  new Date(new Date().setHours(h, m, 0, 0));
 const t = tuner(dial);
-t.set([{ title: "Deep work", start: at(9), end: at(11, 30), color: "#b7a0ff" }]);
+t.set([{ title: "Deep work", color: "#b7a0ff",
+  start: at(9), end: at(11, 30) }]);
 ${loop("t")}`));
   const dial = tuner($("tuner"), { now });
   live.push(dial);
@@ -104,19 +112,21 @@ ${loop("t")}`));
     `<div id="list"></div>
 <p id="state" style="font-size:24px"></p>`,
     `import { flapBoard, flapWord } from "./pieces/flaps.js";
-const board = flapBoard(list, { rows: 4, width: 18 });
-board.set([{ text: "Book the dentist", tag: "2d", hot: false }]);
+const board = flapBoard(list, { rows: 4, width: 16 });
+board.set([
+  { text: "Book the dentist", tag: "2d", hot: false },
+]);
 flapWord(state, 14)("Ready to merge");
 ${loop("board")}`));
-  const board = flapBoard($("flaps"), { rows: 4, width: 18, hold: 4 });
+  const board = flapBoard($("flaps"), { rows: 4, width: 16, hold: 4 });
   live.push(board);
   const item = (text, tag, hot = false) => ({ text, tag, hot });
   const short = [item("Send roof photos", "2d"), item("Book the dentist", "25h")];
   choose(controls, "List", [
     ["Short list", () => board.set(short)],
     ["Long to-do", () => board.set([item("Renew the passport before the March trip and print two new photos for the form", "9d"), ...short])],
-    ["Six items", () => board.set([...short, item("Water the ferns", "4h"), item("Return the cable", "11h", true), item("Pay the water bill", "1d"), item("Label the boxes", "3d")])],
-    ["Overdue", () => board.set([item("Return the cable", "11d", true), item("Pay the water bill", "2d", true), ...short])],
+    ["Six items", () => board.set([...short, item("Water the ferns", "4h"), item("Return the cable", "11h", true), item("Pay water bill", "1d"), item("Label the boxes", "3d")])],
+    ["Overdue", () => board.set([item("Return the cable", "11d", true), item("Pay water bill", "2d", true), ...short])],
     ["Empty", () => board.set([])],
   ]);
   const box = $("flaps", ".word"), word = flapWord(box, 14);
@@ -135,9 +145,12 @@ const agents = [
   const controls = about("waiting", "Waiting list", "Things that have stopped until you answer, each with how long it has waited; orange once a question passes an hour.", snippet(
     `<div id="box"></div>`,
     `import { waiting } from "./pieces/waiting.js";
-const w = waiting(box, { open: (item) => console.log(item.id) });
+const w = waiting(box, {
+  open: (item) => console.log(item.id),
+});
 w.set([{ id: "1", name: "Plan review", from: "Claude",
-  ask: "Merge it?", since: Date.now() - 72e5, hot: true }]);
+  ask: "Merge it?", hot: true,
+  since: Date.now() - 72e5 }]);
 ${loop("w")}`));
   const list = waiting($("waiting"), { most: 3, open: () => {} });
   live.push(list);
@@ -150,11 +163,13 @@ ${loop("w")}`));
 
 // ---- headline
 {
-  const controls = about("headline", "Particle headline", "The one or two words that matter most right now, readable from across the room. Flick the mouse through it; click for the next line.", snippet(
+  const controls = about("headline", "Particle headline", "The one or two words that matter most right now, readable from across the room and scattered by a flick of the mouse.", snippet(
     `<div id="line" style="width:800px"></div>`,
     `import { headline } from "./pieces/headline.js";
-const h = headline(document.getElementById("line"));
-h.set([{ big: "3 need you", say: "Longest: Plan review", hot: false }]);
+const h = headline(line);
+h.set([
+  { big: "3 need you", say: "Plan review", hot: false },
+]);
 ${loop("h")}`));
   const words = headline($("headline"));
   live.push(words);
@@ -172,9 +187,13 @@ ${loop("h")}`));
     `<div id="rack"></div>`,
     `import { bays } from "./pieces/bays.js";
 const b = bays(rack);
-b.set({ disks: [{ id: "a", name: "A41C", size: "12 TB", temp: 40, hours: 9000, fault: "" }],
-  pools: [{ name: "tank", used: 0.16, size: "54.6 TB", fault: "" }],
-  note: "Last check found nothing to repair." });
+b.set({
+  disks: [{ id: "a", name: "A41C", size: "12 TB",
+    temp: 40, hours: 9000, fault: "" }],
+  pools: [{ name: "tank", used: 0.16,
+    size: "54.6 TB", fault: "" }],
+  note: "Last check found nothing to repair.",
+});
 b.activity({ a: 40 }); // MB/s
 ${loop("b")}`));
   const drives = bays($("bays"));
@@ -200,8 +219,10 @@ ${loop("b")}`));
     `<div id="pill"></div>`,
     `import { island } from "./pieces/waiting.js";
 const i = island(pill);
-i.set("1 finished while you were away",
-  [{ id: "1", name: "Plan review", from: "Claude", since: Date.now() - 6e5 }]);
+i.set("1 finished while you were away", [
+  { id: "1", name: "Plan review", from: "Claude",
+    since: Date.now() - 6e5 },
+]);
 i.show(true);`));
   const pill = island($("island"));
   pill.set("3 finished while you were away", agents);
@@ -210,6 +231,11 @@ i.show(true);`));
     ["Pill", () => { pill.show(true); pill.spring(false); }],
     ["Hidden", () => pill.show(false)],
   ]));
+  // The piece opens and closes itself under the pointer: keep the pressed button true.
+  for (const [type, text] of [["pointerenter", "Open"], ["pointerleave", "Pill"]])
+    $("island", ".isl").addEventListener(type, () => {
+      for (const b of controls.querySelectorAll('[aria-label="State"] button')) b.setAttribute("aria-pressed", b.textContent === text);
+    });
   choose(controls, "Items", [["Three", () => pill.set("3 finished while you were away", agents)], ["One", () => pill.set("1 finished while you were away", agents.slice(2))]]);
 }
 
@@ -218,8 +244,9 @@ i.show(true);`));
   const controls = about("scope", "Phosphor scope", "The last few seconds of one or two live readings, where the shape of the movement matters more than the exact value.", snippet(
     `<div class="scope"><canvas id="tube"></canvas></div>`,
     `import { scope } from "./pieces/scope.js";
-const s = scope(document.getElementById("tube"), ["125,255,176", "169,155,255"]);
-setInterval(() => s.push([Math.random(), 0.4]), 500); // readings from 0 to 1
+const s = scope(tube, ["125,255,176", "169,155,255"]);
+// readings from 0 to 1
+setInterval(() => s.push([Math.random(), 0.4]), 500);
 ${loop("s")}`));
   const tube = scope($("scope", "canvas"), ["125,255,176", "169,155,255"]);
   live.push(tube);
@@ -241,7 +268,7 @@ ${loop("s")}`));
   const controls = about("dither", "Dither load bars", "Comparing several loads at a glance: the length is the number, and a bar past 90% turns orange.", snippet(
     `<canvas id="bar" style="width:400px"></canvas>`,
     `import { ditherBar } from "./pieces/dither.js";
-const b = ditherBar(document.getElementById("bar"));
+const b = ditherBar(bar);
 b.set(0.62); // 0 to 1
 ${loop("b")}`));
   const rows = [0, 1, 2, 3].map(() => {

@@ -8,7 +8,7 @@ Visual pieces for a dark page, as plain ES modules. `../gallery.html` shows each
 2. Link `pieces.css`. Add `fonts/` beside it for Geist; without it the pieces use system fonts.
 3. If a piece has `frame(t, dt)`, call it from `requestAnimationFrame` with both in seconds. Without it nothing moves, and the waiting list shows no times.
 
-The pieces draw no card behind themselves; the page supplies the dark background.
+The pieces draw no card behind themselves; the page supplies the dark background. Under a CSS scale, canvases stay sharp only if the host or an ancestor has `data-k` set to the scale; the ring takes `scale()` instead.
 
 ## day-ring.js
 
@@ -23,6 +23,7 @@ One day on a 24-hour dial, square, as wide as its host. It runs its own frames.
 - `set({ day, events, sun, note, empty })`: pass only what changes; `null` clears `sun`, `note` or `empty`.
 - `highlight(target)`, `pin(target)`, `clear()`, `fit()`, `destroy()`; a target is `{ kind: "event", id }`.
 - Event: `{ id, title, start: Date, end: Date, color: "#rrggbb", calendar?, location?, url?, allDay? }`. All-day events are not drawn.
+- `drawMini(canvas, day, events, sun, now?)`: a small still of one day, sized by the canvas's CSS width.
 
 ## sun.js
 
@@ -30,6 +31,7 @@ Daylight for the ring.
 
 - `placeForZone(zone?)`: `{ name, lat, lon }`, or `null` for a time zone that is not in its table.
 - `sunDay(day, place)`: `{ place, rise, set, samples }`, which is the ring's `sun`.
+- `elevation(date, place)`: the sun's height in degrees.
 
 ## tuner.js
 
