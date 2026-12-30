@@ -26,7 +26,7 @@ const dial = tuner($("tuner"), { empty: "No calendar connected" });
 const words = headline($("headline"));
 const todo = flapBoard($("todo"), { rows: 4, width: 26 });
 const wait = waiting($("waiting"), { most: 3, open: app ? open : null });
-const pill = island(desk.querySelector(".island"), { open });
+const pill = island(desk.querySelector(".island"), { open, onSize: () => setTimeout(report, 750) });
 const drives = bays($("bays"));
 
 const local = el("div", "gp-local", $("gpus")), tube = scope(el("canvas", "", el("div", "scope", local)), ["125,255,176", "169,155,255"]);
@@ -146,8 +146,11 @@ const RISE = { ring: [40, 30, 1.293], headline: [1690, 30, 1.579], waiting: [169
 let mode = "desk", covered = false, before = null, pillTimer = 0;
 
 function setMode(v) {
+  // "rest" is going straight back to the desk with no pill, for a game or the lock screen.
+  const quiet = v === "rest";
+  if (quiet) { v = "desk"; clearTimeout(pillTimer); pill.show(false); desk.dataset.mode = "desk"; }
   if (v === mode) return;
-  mode = v; desk.dataset.mode = v === "desk" ? "welcome" : v;
+  mode = v; desk.dataset.mode = v === "desk" && !quiet ? "welcome" : v;
   if (v === "away") { before = snapshot(); pill.show(false); words.restart(); }
   if (v !== "leaving") for (const [n, [x, y, k]] of Object.entries(RISE)) {
     const c = $(n), on = v === "away";
@@ -156,7 +159,7 @@ function setMode(v) {
     c.style.transform = on ? `translate(${x - c.offsetLeft}px,${y - c.offsetTop}px) scale(${k})` : "";
   }
   if (v !== "leaving") { ring.fit(); ring.wake(); }
-  if (v === "desk") welcome();
+  if (v === "desk" && !quiet) welcome();
   report();
 }
 
@@ -170,7 +173,7 @@ function welcome() {
   if (!fresh.length) return settle();
   pill.set(`${fresh.length} finished while you were away`, fresh);
   pill.show(true);
-  setTimeout(() => { pill.spring(true); setTimeout(report, 750); }, 420);
+  setTimeout(() => pill.spring(true), 420);
   clearTimeout(pillTimer);
   const leave = () => { if (desk.querySelector(".isl:hover")) return (pillTimer = setTimeout(leave, 1500)); pill.show(false); setTimeout(settle, 220); };
   pillTimer = setTimeout(leave, 8000);
@@ -178,7 +181,7 @@ function welcome() {
 
 // Tells the app where the cards are, so clicks between them still reach the desktop.
 function report() {
-  const k = scale(), px = (...b) => b.map((n) => Math.round(n * k * devicePixelRatio)), isl = desk.querySelector(".isl");
+  const k = scale(), top = (innerHeight - 1668 * k) / 2 / k, px = (x, y, ...b) => [x, y + top, ...b].map((n) => Math.round(n * k * devicePixelRatio)), isl = desk.querySelector(".isl");
   send({ t: "shape", cards: [...desk.querySelectorAll(".card")].filter((c) => c.offsetWidth).map((c) => {
     // Where it rests, whatever it is animating towards.
     return px(c.offsetLeft, c.offsetTop, c.offsetWidth, c.offsetHeight, c.classList.contains("ring") ? c.offsetWidth / 2 : 22);

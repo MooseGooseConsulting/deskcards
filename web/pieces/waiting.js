@@ -35,7 +35,7 @@ export function waiting(host, { most = 4, open } = {}) {
   };
 }
 
-export function island(host, { most = 4, open } = {}) {
+export function island(host, { most = 4, open, onSize } = {}) {
   const isl = el("div", "isl", host), pill = el("div", "isl-pill", isl);
   isl.style.transition = `width .7s ${SPRING},height .7s ${SPRING},border-radius .5s`;
   el("span", "isl-dot", pill);
@@ -43,6 +43,7 @@ export function island(host, { most = 4, open } = {}) {
   const set = (v) => {
     isl.classList.toggle("open", v);
     isl.style.height = (v ? 84 + body.scrollHeight : 84) + "px";
+    onSize?.();
   };
   isl.addEventListener("pointerenter", () => set(true));
   isl.addEventListener("pointerleave", () => set(false));

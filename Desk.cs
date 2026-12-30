@@ -34,6 +34,7 @@ internal sealed class Desk : Form
     private Mode mode = Mode.Resting;
     private bool pageReady, covered, wanted = true, closing;
     private int ticks;
+    private long changed;
     private double[][] cards = [];
     private double[]? island;
 
@@ -78,6 +79,9 @@ internal sealed class Desk : Form
 
     protected override void OnHandleDestroyed(EventArgs e)
     {
+        timer.Stop();
+        pageReady = false;
+        IdleWatch.Detach();
         base.OnHandleDestroyed(e);
         if (!closing) Lost?.Invoke();
     }
@@ -114,9 +118,9 @@ internal sealed class Desk : Form
         core.NavigationStarting += (_, n) => n.Cancel = !n.Uri.StartsWith("https://desk.invalid/", StringComparison.Ordinal);
         core.ProcessFailed += (_, f) =>
         {
-            pageReady = false;
-            if (f.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) core.Reload();
-            else if (f.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) BeginInvoke(() => Lost?.Invoke());
+            // WebView2 restarts its other processes itself, and the page carries on.
+            if (f.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) { pageReady = false; core.Reload(); }
+            else if (f.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) { pageReady = false; BeginInvoke(() => Lost?.Invoke()); }
         };
         core.SetVirtualHostNameToFolderMapping("desk.invalid", Path.Combine(AppContext.BaseDirectory, "web"),
             CoreWebView2HostResourceAccessKind.Deny);
@@ -174,10 +178,13 @@ internal sealed class Desk : Form
 
     private void Tick()
     {
+        // Whatever happens to the page, never stay over the apps.
+        if (mode is Mode.Leaving or Mode.Welcome && Environment.TickCount64 - changed > 30_000 || mode == Mode.Away && !pageReady) Settle();
         if (!wanted || !pageReady) return;
         long idle = IdleWatch.Milliseconds;
         if (mode == Mode.Resting && layout.Idle && idle >= layout.IdleSeconds * 1000L && IdleWatch.ScreenIsFree()) Rise();
-        else if (mode == Mode.Away && !IdleWatch.ScreenIsFree(ignoreVideo: true)) GoBack();
+        else if (mode == Mode.Away && idle < Environment.TickCount64 - changed) GoBack();
+        else if (mode == Mode.Away && !IdleWatch.ScreenIsFree(ignoreVideo: true)) { SetPage("rest"); Settle(); }
         if (mode == Mode.Resting && ++ticks % 4 == 0) LookForCover();
     }
 
@@ -185,6 +192,7 @@ internal sealed class Desk : Form
     {
         if (mode != Mode.Resting || !pageReady) return;
         mode = Mode.Away;
+        changed = Environment.TickCount64;
         Uncover(false);
         Shape();
         Native.RaiseTopmost(Handle);
@@ -195,6 +203,7 @@ internal sealed class Desk : Form
     {
         if (mode != Mode.Away) return;
         mode = Mode.Leaving;
+        changed = Environment.TickCount64;
         SetPage("leaving");
         await Task.Delay(180);
         if (closing || mode != Mode.Leaving) return;
@@ -216,7 +225,7 @@ internal sealed class Desk : Form
     {
         if (wanted == on) return;
         wanted = on;
-        if (!on) { Settle(); SetPage("desk"); Uncover(true); }
+        if (!on) { Settle(); SetPage("rest"); Uncover(true); }
         Visible = on;
         if (on) { Uncover(false); Native.SendToBottom(Handle); }
     }

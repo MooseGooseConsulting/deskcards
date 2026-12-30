@@ -161,7 +161,7 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
     /// </summary>
     internal static (string Line, bool Asked) LastWord(string message)
     {
-        string text = CodeBlock().Replace(ToolCall().Replace(Thinking().Replace(message.Replace("\r", ""), ""), ""), "");
+        string text = CodeBlock().Replace(HiddenBlock().Replace(ToolCall().Replace(Thinking().Replace(message.Replace("\r", ""), ""), ""), ""), "");
         var lines = text.Split('\n').Where(l => !l.TrimStart().StartsWith('>'))
             .Select(l => (Text: OneLine(CodeSpan().Replace(l, m => m.Value.Replace('?', Hidden))), Item: ListItem().IsMatch(l)))
             .Where(l => l.Text.Length > 0).ToArray();
@@ -213,6 +213,9 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
     // agentsview writes a tool call into the message as a tagged line followed by its input.
     [GeneratedRegex(@"^\[(?:Bash|Read|Write|Edit|Grep|Glob|Task|Agent|Skill|Tool)\b[^\n]*\]$.*", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex ToolCall();
+
+    // Bookkeeping some agents append, such as <memory-citation>...</memory-citation>. The app never shows it.
+    [GeneratedRegex(@"<([a-z]+(?:[-_][a-z]+)+)\b[^>]*>.*?(?:</\1>|$)", RegexOptions.Singleline)] private static partial Regex HiddenBlock();
 
     private static string OneLine(string s) => Spaces().Replace(Markup().Replace(s, "$1"), " ").Trim(' ', '-', '*', '#', '>', '`');
     private static string Short(string s, int most) => s.Length <= most ? s : s[..(most - 1)].TrimEnd() + "…";

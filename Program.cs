@@ -288,6 +288,7 @@ internal sealed class WidgetHost
             if (ReferenceEquals(desk, next) && layout.Desktop) StartDesk();
         };
         next.Show();
+        if (streamHidden) next.SetVisible(false);
     }
 
     internal static FrameworkElement MakeBoard(MonitorState state, bool preview, out WidgetView[] views)
@@ -683,6 +684,23 @@ internal static partial class Native
         // Injected input can be stamped slightly ahead of the clock. That is activity, not weeks of idling.
         int idle = unchecked(Environment.TickCount - (int)input.Tick);
         return idle is < 0 and > -60_000 ? 0 : unchecked((uint)idle);
+    }
+
+    [DllImport("kernel32.dll")] private static extern nint OpenProcess(uint access, bool inherit, uint id);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(nint handle);
+    [DllImport("advapi32.dll")] private static extern bool OpenProcessToken(nint process, uint access, out nint token);
+
+    /// <summary>True when the window in front belongs to a process this one isn't allowed to look into.</summary>
+    internal static bool ForegroundIsElevated()
+    {
+        nint front = GetForegroundWindow();
+        if (front == 0 || GetWindowThreadProcessId(front, out uint id) == 0) return false;
+        nint process = OpenProcess(0x1000, false, id);
+        if (process == 0) return true;
+        bool readable = OpenProcessToken(process, 8, out nint token);
+        if (readable) CloseHandle(token);
+        CloseHandle(process);
+        return !readable;
     }
 
     internal static string? ForegroundProcess()

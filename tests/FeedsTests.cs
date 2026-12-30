@@ -80,4 +80,8 @@ public class RetryTests
     [InlineData(true, 1, 180, 180)]
     public void OnlyAFirstReadIsRetriedSoon(bool everRead, int failures, int interval, int wait) =>
         Assert.Equal(wait, Feeds.RetryAfter(everRead, failures, interval));
+
+    [Fact]
+    public void LastWord_skips_hidden_bookkeeping() =>
+        Assert.Equal(("The shelf is up.", false), Feeds.LastWord("The shelf is up.\n\n<memory-citation>\n<entry>notes.md</entry>\n</memory-citation>"));
 }

@@ -30,6 +30,12 @@ internal static class IdleWatch
         [new() { Page = 1, Usage = 2, Flags = 0x100, Target = window }, new() { Page = 1, Usage = 6, Flags = 0x100, Target = window }],
         2, (uint)Marshal.SizeOf<Device>());
 
+    internal static void Detach()
+    {
+        attached = false;
+        RegisterRawInputDevices([new() { Page = 1, Usage = 2, Flags = 1 }, new() { Page = 1, Usage = 6, Flags = 1 }], 2, (uint)Marshal.SizeOf<Device>());
+    }
+
     /// <summary>True when a raw input message was a person doing something.</summary>
     internal static bool Read(nint input)
     {
@@ -56,7 +62,14 @@ internal static class IdleWatch
     /// <summary>False during a full-screen game or slideshow, on the lock screen, or while something such as a film or a call is keeping the screen on.</summary>
     internal static bool ScreenIsFree(bool ignoreVideo = false)
     {
-        if (SHQueryUserNotificationState(out int state) == 0 && state is >= 1 and <= 4) return false;
+        if (SHQueryUserNotificationState(out int state) == 0 && state is >= 1 and <= 4)
+        {
+            // Typing a password on the lock screen isn't passed on, so start counting afresh after it.
+            if (state == 1) last = Environment.TickCount64;
+            return false;
+        }
+        // Keys typed into a window run as administrator aren't passed on either. Someone may be typing there now.
+        if (!ignoreVideo && Native.ForegroundIsElevated()) return false;
         return ignoreVideo || CallNtPowerInformation(16, 0, 0, out uint held, 4) != 0 || (held & 2) == 0;
     }
 }
