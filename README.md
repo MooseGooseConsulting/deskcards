@@ -30,7 +30,7 @@ The pieces are made to be reused elsewhere: `web/gallery.html` shows each one li
 The pull request card uses the first of these it finds in Windows Credential Manager:
 
 1. A generic credential named `DeskCards GitHub` with a token as its password. Add it in Credential Manager under **Windows Credentials**, **Add a generic credential**. The token needs read access to the pull requests, checks and commit statuses of the repositories to watch.
-2. The one `gh` stores when signed in with `gh auth login --no-expiring`.
+2. The long-lived one `gh` stores. From `gh` 2.108, sign in with `gh auth login --no-expiring` to get one.
 
 `gh`'s expiring tokens, its default since 2.108, are not read, because only `gh` can renew them. Neither is a token `gh` keeps in its `hosts.yml` file.
 

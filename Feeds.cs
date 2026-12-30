@@ -287,7 +287,7 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
         DateTimeOffset? asked = retry?.Date ?? (retry?.Delta is { } delta ? DateTimeOffset.UtcNow + delta : null);
         if (reset is not null) quietUntil = reset.Value;
 
-        bool limited = response.StatusCode == HttpStatusCode.TooManyRequests
+        bool limited = response.StatusCode == HttpStatusCode.TooManyRequests || response.StatusCode == HttpStatusCode.ServiceUnavailable && asked is not null
             || response.StatusCode == HttpStatusCode.Forbidden && (spent || asked is not null || body.Contains("rate limit", StringComparison.OrdinalIgnoreCase));
         if (!limited && response.IsSuccessStatusCode)
         {

@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Text.Json;
 using DeskCards;
 using Xunit;
 
@@ -95,6 +95,7 @@ public class GitHubTests
 
     [Theory]
     [InlineData(HttpStatusCode.TooManyRequests, "retry-after", "600")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "retry-after", "600")]
     [InlineData(HttpStatusCode.Forbidden, "retry-after", "600")]
     [InlineData(HttpStatusCode.Forbidden, "x-ratelimit-remaining", "0")]
     [InlineData(HttpStatusCode.Forbidden, "x-other", "secondary limit, no time given")]
