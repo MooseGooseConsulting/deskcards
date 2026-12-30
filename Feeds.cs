@@ -224,17 +224,17 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
 
     private async Task<object> PullRequests()
     {
-        // Two small queries: asking for checks and mergeability on all 60 is several times slower than on the 4 shown.
-        string search = "is:pr is:open archived:false sort:updated-desc " + string.Join(' ', layout.PullRequestOwners!.Select(o => "user:" + o));
-        const string find = "query($q:String!){search(type:ISSUE,first:60,query:$q){nodes{... on PullRequest{id headRefName}}}}";
+        // Two small queries: asking for checks and mergeability on every one is far slower than on the 4 shown.
+        string search = "is:pr is:open archived:false sort:updated-desc -head:renovate -head:dependabot " + string.Join(' ', layout.PullRequestOwners!.Select(o => "user:" + o));
+        const string find = "query($q:String!){search(type:ISSUE,first:4,query:$q){issueCount nodes{... on PullRequest{id}}}}";
         const string read = "query($ids:[ID!]!){nodes(ids:$ids){... on PullRequest{number title url updatedAt isDraft " +
             "mergeable reviewDecision repository{name} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}";
         using var found = JsonDocument.Parse(await Run("gh", "api", "graphql", "-f", "query=" + find, "-f", "q=" + search));
-        var mine = found.RootElement.GetProperty("data").GetProperty("search").GetProperty("nodes").EnumerateArray()
-            .Where(p => !Regex.IsMatch(Text(p, "headRefName"), "^(renovate|dependabot)/")).Select(p => Text(p, "id")).ToArray();
-        if (mine.Length == 0) return new { total = 0, list = Array.Empty<object>() };
-        using var shown = JsonDocument.Parse(await Run("gh", ["api", "graphql", "-f", "query=" + read, .. mine.Take(4).SelectMany(id => new[] { "-f", "ids[]=" + id })]));
-        return PullRequestCard(mine.Length, shown.RootElement.GetProperty("data").GetProperty("nodes"));
+        var result = found.RootElement.GetProperty("data").GetProperty("search");
+        var newest = result.GetProperty("nodes").EnumerateArray().Select(p => Text(p, "id")).ToArray();
+        if (newest.Length == 0) return new { total = 0, list = Array.Empty<object>() };
+        using var shown = JsonDocument.Parse(await Run("gh", ["api", "graphql", "-f", "query=" + read, .. newest.SelectMany(id => new[] { "-f", "ids[]=" + id })]));
+        return PullRequestCard(result.GetProperty("issueCount").GetInt32(), shown.RootElement.GetProperty("data").GetProperty("nodes"));
     }
 
     /// <summary>The card's data. It is read in full here, because it is sent after the JSON document is gone.</summary>
