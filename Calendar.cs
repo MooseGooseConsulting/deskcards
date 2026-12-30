@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
 using System.Net.Http;
 using System.Runtime.InteropServices;
@@ -18,10 +19,22 @@ internal static class CalendarReader
 {
     private static readonly string[] Colors = ["#b7a0ff", "#79dcb8", "#efd070", "#ff8ba4", "#86cdea", "#e6a3e0", "#c3d97a"];
 
+    /// <summary>Reads each address on its own, so one that fails leaves the others showing. Throws only when all of them fail.</summary>
     internal static async Task<object[]> Read(HttpClient http, string[] addresses, CancellationToken stop)
     {
-        var calendars = await Task.WhenAll(addresses.Select(a => http.GetStringAsync(a, stop)));
-        return [.. calendars.SelectMany((text, i) => Events(text, Colors[i % Colors.Length], DateTime.Today))
+        var today = DateTime.Today;
+        var calendars = await Task.WhenAll(addresses.Select(async (address, i) =>
+        {
+            try { return (Entry[]?)[.. Events(await http.GetStringAsync(address, stop), Colors[i % Colors.Length], today)]; }
+            catch (Exception e) when (!stop.IsCancellationRequested)
+            {
+                // Only the kind of failure: a message can repeat the address.
+                Trace.WriteLine($"calendar {i + 1}: {e.GetType().Name}");
+                return null;
+            }
+        }));
+        if (addresses.Length > 0 && calendars.All(c => c is null)) throw new HttpRequestException("No calendar could be read.");
+        return [.. calendars.SelectMany(c => c ?? [])
             .DistinctBy(e => (e.Title, e.Start, e.End))
             .Select(e => new { id = $"{e.Id} {e.Start:O}", title = e.Title, start = e.Start, end = e.End, color = e.Color, location = e.Location, allDay = e.AllDay })];
     }
@@ -32,25 +45,31 @@ internal static class CalendarReader
     {
         var calendar = Ical.Net.Calendar.Load(text);
         if (calendar is null) yield break;
-        var from = new CalDateTime(today.AddDays(-1).ToUniversalTime(), "UTC");
-        var to = new CalDateTime(today.AddDays(8).ToUniversalTime(), "UTC");
+        DateTimeOffset first = OnThisClock(today.AddDays(-1)), after = OnThisClock(today.AddDays(8));
+        // Ical.Net compares an all-day date with these as if it were UTC, so ask for a day more each side and trim below.
+        var from = new CalDateTime(first.UtcDateTime.AddDays(-1), "UTC");
+        var to = new CalDateTime(after.UtcDateTime.AddDays(1), "UTC");
         foreach (var occurrence in Ical.Net.CollectionExtensions.TakeWhileBefore(calendar.GetOccurrences<CalendarEvent>(from), to))
         {
             if (occurrence.Source is not CalendarEvent e || string.Equals(e.Status, "CANCELLED", StringComparison.OrdinalIgnoreCase)) continue;
             var start = Local(occurrence.Period.StartTime);
             var end = occurrence.Period.EffectiveEndTime is { } until ? Local(until) : start;
-            if (end > start) yield return new(e.Uid ?? "", string.IsNullOrWhiteSpace(e.Summary) ? "Untitled" : e.Summary, start, end, color, e.Location, !occurrence.Period.StartTime.HasTime);
+            if (end > start && end > first && start < after) yield return new(e.Uid ?? "", string.IsNullOrWhiteSpace(e.Summary) ? "Untitled" : e.Summary, start, end, color, e.Location, !occurrence.Period.StartTime.HasTime);
         }
     }
 
     private static DateTimeOffset Local(CalDateTime t) => t.HasTime && !t.IsFloating
-        ? new DateTimeOffset(t.AsUtc).ToLocalTime() : new DateTimeOffset(DateTime.SpecifyKind(t.Value, DateTimeKind.Local));
+        ? new DateTimeOffset(t.AsUtc).ToLocalTime() : OnThisClock(t.Value);
+
+    /// <summary>A date, or a time with no zone, read on this PC's clock.</summary>
+    private static DateTimeOffset OnThisClock(DateTime t) => new(DateTime.SpecifyKind(t, DateTimeKind.Local));
 }
 
 /// <summary>A private calendar address works like a password, so it is kept in Windows Credential Manager.</summary>
 internal static class CalendarAddresses
 {
     private const string Target = "DeskCards calendar";
+    private const int Limit = 2560; // CRED_MAX_CREDENTIAL_BLOB_SIZE, in bytes
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct Credential
@@ -65,30 +84,50 @@ internal static class CalendarAddresses
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, EntryPoint = "CredDeleteW")] private static extern bool CredDelete(string target, uint type, uint flags);
     [DllImport("advapi32.dll")] private static extern void CredFree(nint credential);
 
-    internal static string[] Load()
+    internal static string[] Load(string target = Target)
     {
-        if (!CredRead(Target, 1, 0, out nint found)) return [];
+        if (!CredRead(target, 1, 0, out nint found)) return [];
         try
         {
             var c = Marshal.PtrToStructure<Credential>(found);
-            return Split(Marshal.PtrToStringUni(c.Blob, (int)c.BlobSize / 2));
+            var bytes = new byte[c.BlobSize];
+            Marshal.Copy(c.Blob, bytes, 0, bytes.Length);
+            return Split(Decode(bytes));
         }
         finally { CredFree(found); }
     }
 
-    private static string[] Split(string text) => [.. text.Split(['\r', '\n', ' '], StringSplitOptions.RemoveEmptyEntries)
+    private static string[] Words(string text) => text.Split(['\r', '\n', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+
+    internal static string[] Split(string text) => [.. Words(text)
         .Select(a => a.StartsWith("webcal://", StringComparison.OrdinalIgnoreCase) ? "https" + a[6..] : a)
         .Where(a => Uri.TryCreate(a, UriKind.Absolute, out var u) && u.Scheme == "https")];
 
-    private static void Save(string[] addresses)
+    /// <summary>What is wrong with the typed text, or null when it can be saved. Never repeats an address.</summary>
+    internal static string? Problem(string text)
     {
-        if (addresses.Length == 0) { CredDelete(Target, 1, 0); return; }
-        byte[] bytes = Encoding.Unicode.GetBytes(string.Join('\n', addresses));
+        string[] addresses = Split(text);
+        if (addresses.Length != Words(text).Length) return "One of those isn't a calendar address. Each should start with https://.";
+        int size = Blob(addresses).Length;
+        return size <= Limit ? null
+            : $"Those addresses are too long to keep together: they take {size} bytes and Windows Credential Manager holds {Limit}. Remove one or more.";
+    }
+
+    // UTF-8 fits twice as many addresses as the UTF-16 that earlier versions wrote.
+    private static byte[] Blob(string[] addresses) => Encoding.UTF8.GetBytes(string.Join('\n', addresses));
+
+    // Text starting "h\0" is UTF-16: an address begins with plain letters.
+    internal static string Decode(byte[] blob) => (blob is [_, 0, ..] ? Encoding.Unicode : Encoding.UTF8).GetString(blob);
+
+    internal static void Save(string[] addresses, string target = Target)
+    {
+        if (addresses.Length == 0) { CredDelete(target, 1, 0); return; }
+        byte[] bytes = Blob(addresses);
         nint blob = Marshal.AllocHGlobal(bytes.Length);
         try
         {
             Marshal.Copy(bytes, 0, blob, bytes.Length);
-            var c = new Credential { Type = 1, TargetName = Target, UserName = "calendar", Blob = blob, BlobSize = (uint)bytes.Length, Persist = 2 };
+            var c = new Credential { Type = 1, TargetName = target, UserName = "calendar", Blob = blob, BlobSize = (uint)bytes.Length, Persist = 2 };
             if (!CredWrite(ref c, 0)) throw new Win32Exception();
         }
         finally { Marshal.FreeHGlobal(blob); }
@@ -114,12 +153,17 @@ internal static class CalendarAddresses
         form.CancelButton = cancel;
         form.FormClosing += (_, e) =>
         {
-            if (form.DialogResult != DialogResult.OK || box.Text.Trim().Length == 0 || Split(box.Text).Length > 0) return;
-            MessageBox.Show(form, "That isn't a calendar address. It should start with https://.", "Connect a calendar");
+            if (form.DialogResult != DialogResult.OK || Problem(box.Text) is not { } problem) return;
+            MessageBox.Show(form, problem, "Connect a calendar");
             e.Cancel = true;
         };
         if (form.ShowDialog() != DialogResult.OK) return false;
-        Save(Split(box.Text));
+        try { Save(Split(box.Text)); }
+        catch (Win32Exception e)
+        {
+            MessageBox.Show($"Windows Credential Manager didn't save the addresses. {e.Message}", "Connect a calendar");
+            return false;
+        }
         return true;
     }
 }
