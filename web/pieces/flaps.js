@@ -63,9 +63,10 @@ export function flapBoard(host, { rows = 4, width = 30, tag = 4, hold = 9 } = {}
     const r = el("div", "fb-row", box), dot = el("i", "fb-dot", r);
     return { r, dot, text: flapWord(r, width), tag: flapWord(r, tag, { right: true }) };
   });
-  let items = [], page = 0, at = 0;
+  let items = [], sheet = 0, page = 0, at = 0;
+  const sheets = () => Math.max(1, Math.ceil(items.length / rows));
   const show = () => {
-    const sheets = Math.max(1, Math.ceil(items.length / rows)), sheet = Math.floor(page / 2) % sheets;
+    sheet %= sheets();
     lines.forEach((l, i) => {
       const it = items[sheet * rows + i], p = it ? pages(it.text, width) : [""];
       l.text(p[page % p.length]);
@@ -76,6 +77,11 @@ export function flapBoard(host, { rows = 4, width = 30, tag = 4, hold = 9 } = {}
   return {
     host,
     set(v) { items = v; show(); },
-    frame(t) { if (t < at) return; at = t + hold; if (items.length > rows || items.some((i) => i.text.length > width)) { page++; show(); } },
+    frame(t) { if (t < at) return; at = t + hold; if (items.length > rows || items.some((i) => i.text.length > width)) {
+      // A sheet stays until its longest title has been read to the end.
+      const longest = Math.max(...items.slice(sheet * rows, (sheet + 1) * rows).map((i) => pages(i.text, width).length), 2);
+      if (++page >= longest && sheets() > 1) { page = 0; sheet++; }
+      show();
+    } },
   };
 }

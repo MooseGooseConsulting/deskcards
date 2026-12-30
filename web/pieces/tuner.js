@@ -24,9 +24,11 @@ export function tuner(host, { empty = "Nothing else on the calendar", now: time 
   function build() {
     const n = time(), zero = new Date(n.getFullYear(), n.getMonth(), n.getDate());
     day = n.toDateString();
+    // Wall-clock minutes, so a day that is 23 or 25 hours long still lines up with the dial.
+    const wall = (d) => Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - zero) / 864e5) * 1440 + d.getHours() * 60 + d.getMinutes();
     strip.querySelectorAll(".tn-ev").forEach((e) => e.remove());
     const lanes = [-1e9, -1e9];
-    events = raw.filter((e) => !e.allDay).map((e) => ({ ...e, at: (e.start - zero) / 6e4, to: (e.end - zero) / 6e4 }))
+    events = raw.filter((e) => !e.allDay).map((e) => ({ ...e, at: wall(e.start), to: wall(e.end) }))
       .filter((e) => e.to > 0 && e.at < SPAN).sort((x, y) => x.at - y.at);
     for (const e of events) {
       const at = Math.max(0, e.at), box = (e.box = el("div", "tn-ev", strip));

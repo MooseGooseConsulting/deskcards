@@ -325,6 +325,7 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
                 try { Send("calendar", new { events = await CalendarReader.Read(Http, addresses, stop.Token) }); }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
                 catch (Exception e) { failures++; Trace.WriteLine("calendar: " + e.GetType().Name); Fail("calendar", "No answer yet"); }
+            else if (latest.ContainsKey("calendar")) Send("calendar", new { connected = false, events = Array.Empty<object>() });
             int pause = addresses.Length > 0 ? RetryAfter(latest.ContainsKey("calendar"), failures, 600) : 600;
             try { await calendarNow.WaitAsync(TimeSpan.FromSeconds(pause), stop.Token); } catch (OperationCanceledException) { return; }
         }

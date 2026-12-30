@@ -776,7 +776,7 @@ internal static partial class Native
     {
         if (!GetWindowRect(window, out var mine)) return false;
         nint left = CreateRectRgn(0, 0, 0, 0);
-        if (GetWindowRgn(window, left) == 0) CombineRgn(left, left, left, 4);
+        if (GetWindowRgn(window, left) == 0) { DeleteObject(left); return false; }
         OffsetRgn(left, mine.Left, mine.Top);
         // EnumWindows goes from the top down, so everything before this window is above it.
         EnumWindows((hwnd, _) =>

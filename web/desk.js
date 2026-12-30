@@ -100,8 +100,9 @@ const show = {
   },
   calendar(d) {
     const events = d.events.map((e) => ({ ...e, start: new Date(e.start), end: new Date(e.end) }));
-    ring.set({ events, empty: null });
-    dial.set(events, "Nothing else on the calendar");
+    const none = d.connected === false ? "No calendar connected" : null;
+    ring.set({ events, empty: none, note: null });
+    dial.set(events, none ?? "Nothing else on the calendar");
   },
 };
 
@@ -123,7 +124,7 @@ function lines() {
 
 function receive(m) {
   if (m.t === "mode") return setMode(m.v);
-  if (m.t === "covered") return (covered = m.v);
+  if (m.t === "covered") { covered = m.v; ring.pause(covered); return; }
   if (m.t !== "feed") return;
   const f = (feeds[m.k] ??= {});
   if (m.error) f.error = m.error; else { f.data = m.data; f.at = m.at ?? Date.now(); f.error = null; show[m.k]?.(m.data); }
@@ -133,6 +134,14 @@ function receive(m) {
 
 function age(k) {
   const f = feeds[k], card = CARD[k];
+  if (k === "calendar" && f?.data) {
+    const old = f.data.connected !== false && stale(k);
+    for (const n of ["ring", "tuner"]) $(n).classList.toggle("stale", old);
+    if (old) ring.set({ note: `Calendar last read ${since(Date.now() - f.at)} ago` });
+    else if (f.wasOld) show.calendar(f.data);
+    f.wasOld = old;
+    return;
+  }
   if (!card || !f) return;
   const old = f.data ? stale(k) : !!f.error;
   $(card).classList.toggle("stale", old);

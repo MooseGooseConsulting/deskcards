@@ -293,6 +293,19 @@ export class DayRing {
     }
     pin(t) { this.pinned = t; this.span = null; this.wake(); }
     clear() { this.pin(null); }
+    /** Stop drawing while nobody can see the ring, and catch up when they can. */
+    pause(on) {
+        if (on === !!this.paused)
+            return;
+        this.paused = on;
+        clearTimeout(this.timer);
+        if (on) {
+            cancelAnimationFrame(this.raf);
+            this.raf = 0;
+        }
+        else
+            this.tick();
+    }
     destroy() {
         cancelAnimationFrame(this.raf);
         clearTimeout(this.timer);
@@ -395,7 +408,7 @@ export class DayRing {
         this.timer = window.setTimeout(() => this.tick(), 1000 - (this.now().getTime() % 1000));
     }
     wake() {
-        if (!this.raf) {
+        if (!this.raf && !this.paused) {
             this.last = performance.now();
             this.raf = requestAnimationFrame((t) => this.frame(t));
         }
