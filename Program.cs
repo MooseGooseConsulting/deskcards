@@ -41,6 +41,11 @@ internal sealed class LayoutSettings
     public bool Topmost { get; set; } = true;
     public int ActiveOpacity { get; set; } = 50;
     public int Scale { get; set; } = 100;
+    public string? TodoFeed { get; set; }
+    public bool TodoOnly { get; set; }
+    public double? TodoLeft { get; set; }
+    public double? TodoTop { get; set; }
+    public int TodoOpacity { get; set; } = 74;
 
     internal double BackdropOpacity(uint idleMilliseconds, bool hovering)
     {
@@ -69,6 +74,7 @@ internal sealed class WidgetHost
     private readonly SolidColorBrush boardInk = new(Color.FromRgb(17, 21, 29));
     private double backdropTarget;
     private readonly Window guide;
+    private readonly TodoCard? todos;
     private readonly WidgetView[] meters;
     private readonly WidgetView shortcut;
     private readonly Forms.NotifyIcon tray;
@@ -85,6 +91,7 @@ internal sealed class WidgetHost
     private bool manuallyHidden;
     private bool streamHidden;
     private bool restoreAfterStream;
+    private int quietTicks;
 
     internal WidgetHost(Application app, bool preview, bool inspect, bool primary)
     {
@@ -207,6 +214,12 @@ internal sealed class WidgetHost
         sampling = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         sampling.Tick += (_, _) =>
         {
+            // With only the to-do card up, nothing shows the hardware readings, so leave them alone.
+            if (layout.TodoOnly && todos is not null && !board.IsVisible && detail?.IsVisible != true)
+            {
+                if (++quietTicks % 5 == 0) UpdateStreaming();
+                return;
+            }
             UpdateStreaming();
             if (!preview) state.Update();
             if (power is not null) state.UpdatePower(power.Latest);
@@ -229,8 +242,15 @@ internal sealed class WidgetHost
         };
         Place(board, !preview && !primary);
         KeepOnScreen();
+        if (!preview && Uri.TryCreate(layout.TodoFeed, UriKind.Absolute, out var feed) && feed.Scheme is "http" or "https")
+        {
+            todos = new TodoCard(Overlay("DeskCards to-dos", TodoView.CardWidth, 200, new Grid()), layout, feed, SaveLayout);
+            todos.Start();
+            app.Exit += (_, _) => todos.Stop();
+        }
+        manuallyHidden = todos is not null && layout.TodoOnly;
         UpdateStreaming(initial: true);
-        ShowMonitors(false);
+        if (!manuallyHidden) ShowMonitors(false);
         TraceGuide();
 
         void AddProfile(string label, ShortcutProfile? profile) =>
@@ -347,6 +367,7 @@ internal sealed class WidgetHost
         if (streamHidden) return;
         uint idleMilliseconds = preview ? 0u : Native.IdleMilliseconds();
         bool idleNow = !preview && idleMilliseconds >= 30_000;
+        todos?.ComeForward(idleNow && layout.Idle);
         if (!manuallyHidden && layout.Idle && idleNow && !wasIdle)
         {
             if (!board.IsVisible || !board.Topmost) ShowMonitors(true);
@@ -384,6 +405,7 @@ internal sealed class WidgetHost
         bool active = streamActivity?.IsActive() == true;
         if (active == streamHidden) return;
         streamHidden = active;
+        todos?.SetVisible(!active);
         if (active)
         {
             restoreAfterStream = initial || (board.IsVisible && !idleOwnsBoard);
@@ -628,7 +650,10 @@ internal static partial class Native
     internal static uint IdleMilliseconds()
     {
         LastInput input = new() { Size = (uint)Marshal.SizeOf<LastInput>() };
-        return GetLastInputInfo(ref input) ? unchecked((uint)Environment.TickCount - input.Tick) : 0;
+        if (!GetLastInputInfo(ref input)) return 0;
+        // Injected input can carry a time slightly ahead of the clock. That is activity, not weeks of idling.
+        uint idle = unchecked((uint)Environment.TickCount - input.Tick);
+        return idle > int.MaxValue ? 0 : idle;
     }
 
     internal static string? ForegroundProcess()
@@ -644,6 +669,14 @@ internal static partial class Native
     internal static void HideFromTaskbar(nint hwnd) =>
         SetWindowLongPtr(hwnd, -20, (GetWindowLongPtr(hwnd, -20) & ~0x00040000) | 0x00000080);
 
+    // Owned by the desktop, a window stays put when Win+D clears everything else.
+    internal static void RestOnDesktop(nint hwnd) => SetWindowLongPtr(hwnd, -8, FindWindow("Progman", null));
+
+    internal static void SendToBottom(nint hwnd) => SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x0013);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint FindWindow(string className, string? title);
+
     internal static void MakePassive(nint hwnd) =>
         SetWindowLongPtr(hwnd, -20, (GetWindowLongPtr(hwnd, -20) & ~0x00040000) | 0x080000A0);
 }
@@ -655,6 +688,11 @@ internal static class Program
     {
         if (args.Length == 1 && args[0] == "--check") return Check();
         bool preview = args.Contains("--preview");
+        if (args.Length is >= 2 and <= 4 && args[0] == "--todo-png")
+        {
+            RenderTodos(args[1], args.ElementAtOrDefault(2), args.ElementAtOrDefault(3));
+            return 0;
+        }
         if (args.Length == 2 && args[0] == "--sample-png")
         {
             RenderSample(args[1]);
@@ -693,6 +731,35 @@ internal static class Program
             }),
         }));
         return state.Cpu is not null && state.Memory is not null && state.Links is not null ? 0 : 1;
+    }
+
+    // Draws the to-do card over a picture ("-" for none), from sample items or a saved feed.
+    private static void RenderTodos(string path, string? picture, string? feed)
+    {
+        // Creating the application registers the pack:// scheme the bundled font is loaded through.
+        _ = new Application();
+        var card = new TodoView();
+        card.Show(feed is null ? TodoList.Sample(DateTime.Now) : TodoList.Parse(File.ReadAllText(feed), DateTime.Now));
+        var scene = new System.Windows.Controls.Border
+        {
+            Padding = new Thickness(36), Child = card,
+            Background = picture is null or "-"
+                ? new LinearGradientBrush(Color.FromRgb(29, 37, 52), Color.FromRgb(53, 46, 67), 30)
+                : new ImageBrush(new BitmapImage(new Uri(Path.GetFullPath(picture)))) { Stretch = Stretch.UniformToFill },
+        };
+        scene.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        scene.Arrange(new Rect(scene.DesiredSize));
+        SavePng(scene, scene.DesiredSize, path);
+    }
+
+    private static void SavePng(Visual visual, Size size, string path)
+    {
+        var image = new RenderTargetBitmap((int)Math.Ceiling(size.Width * 2), (int)Math.Ceiling(size.Height * 2), 192, 192, PixelFormats.Pbgra32);
+        image.Render(visual);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using var file = File.Create(path);
+        encoder.Save(file);
     }
 
     private static void RenderSample(string path)

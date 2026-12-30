@@ -15,6 +15,10 @@ The sample image uses made-up readings. The live app reads local hardware counte
 - **Power**: combined CPU package and NVIDIA GPU power, with a 60-second trace.
 - **Shortcuts** (`Ctrl+Alt+/`): a small guide for the active app. Built-in profiles: Codex, Claude Desktop and Claude Code. Pick a profile in the tray menu to pin it.
 
+- **To-dos**: a separate see-through card that reads a list from a web address. One item is written out large and changes every 20 seconds; point at a row to hold it. Each line starts the day the item was opened and runs to today. It rests on the desktop behind other windows and comes forward when the PC is idle.
+
+![To-do card sample](docs/todo-card-sample.png)
+
 ## Controls
 
 - Drag the card to move it.
@@ -42,6 +46,7 @@ Command-line helpers:
 
 - `DeskCards.exe --check` prints one JSON snapshot (CPU, memory, disk, power, links) and exits. Exit code 0 means the core readings worked.
 - `DeskCards.exe --sample-png path.png` renders the sample image.
+- `DeskCards.exe --todo-png path.png [picture|-] [feed.json]` renders the to-do card, with sample items unless a saved feed is given.
 - `DeskCards.exe --preview` opens the card with sample data.
 
 ## Settings
@@ -56,6 +61,22 @@ Settings live in `%LOCALAPPDATA%\DeskCards\layout.json`:
 | `ActiveOpacity` | Backdrop opacity while active (30–80) |
 | `Scale` | Card size: 75, 100, 125 or 150 |
 
+| `TodoFeed` | Web address of the to-do list. The to-do card is off until this is set |
+| `TodoOnly` | Start with only the to-do card; the shortcut still shows the monitors |
+| `TodoLeft`, `TodoTop` | Saved to-do card position |
+| `TodoOpacity` | To-do card backdrop (30–95) |
+
+The to-do list is JSON, read every minute without signing in:
+
+```json
+{
+  "items": [{ "title": "Renew the passport", "detail": "Fill in the form.", "since": "2026-11-02T09:00:00Z" }],
+  "sources": [{ "status": "fresh" }]
+}
+```
+
+Any other `status`, or no sources, is shown as out of date.
+
 ## How general is it?
 
 It uses standard Windows APIs and runs on any Windows 10/11 x64 machine with .NET 10. A few readings depend on the hardware:
@@ -64,5 +85,7 @@ It uses standard Windows APIs and runs on any Windows 10/11 x64 machine with .NE
 - GPU power uses NVIDIA NVML. NVIDIA cards only.
 - Disk shows the drive that holds Windows.
 - Shortcut profiles are curated for Codex, Claude Desktop and Claude Code. Unknown apps show "No profile for this app".
+
+The to-do card uses the [Outfit](https://github.com/Outfitio/Outfit-Fonts) typeface, included under the SIL Open Font License (`Fonts/OFL.txt`).
 
 This is an early prototype. There is no installer yet.

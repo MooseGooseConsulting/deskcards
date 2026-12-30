@@ -13,5 +13,8 @@
     <AppHostRelativeDotNet>..\..\Microsoft\dotnet</AppHostRelativeDotNet>
     <AppHostDotNetSearch>AppRelative;Global;EnvironmentVariable</AppHostDotNetSearch>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Fonts\*.ttf" />
+  </ItemGroup>
 </Project>
 
