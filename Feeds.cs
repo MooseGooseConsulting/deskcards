@@ -5,7 +5,10 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -225,25 +228,94 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
 
     // ---- open pull requests, leaving out the dependency bots
 
-    private async Task<object> PullRequests()
+    internal HttpClient GitHub = Http;
+    internal Func<string?> Token = GitHubToken.Load;
+    private readonly HashSet<string> rejected = [];
+    private DateTimeOffset quietUntil;
+    private (string Token, int Total, JsonElement Nodes)? lastRead;
+
+    internal async Task<object> PullRequests()
     {
+        string? token = Token();
+        if (token is null) return NoPullRequests("No GitHub token");
+        if (rejected.Contains(token)) return NoPullRequests("GitHub rejected the token");
+        if (DateTimeOffset.UtcNow < quietUntil) return Limited(token);
         // Two small queries: asking for checks and mergeability on every one is far slower than on the 4 shown.
         string search = "is:pr is:open archived:false sort:updated-desc -head:renovate -head:dependabot " + string.Join(' ', layout.PullRequestOwners!.Select(o => "user:" + o));
         const string find = "query($q:String!){search(type:ISSUE,first:4,query:$q){issueCount nodes{... on PullRequest{id}}}}";
         const string read = "query($ids:[ID!]!){nodes(ids:$ids){... on PullRequest{number title url updatedAt isDraft " +
             "mergeable reviewDecision repository{name} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}";
-        using var found = JsonDocument.Parse(await Run("gh", "api", "graphql", "-f", "query=" + find, "-f", "q=" + search));
-        var result = found.RootElement.GetProperty("data").GetProperty("search");
-        var newest = result.GetProperty("nodes").EnumerateArray().Select(p => Text(p, "id")).ToArray();
-        if (newest.Length == 0) return new { total = 0, list = Array.Empty<object>() };
-        using var shown = JsonDocument.Parse(await Run("gh", ["api", "graphql", "-f", "query=" + read, .. newest.SelectMany(id => new[] { "-f", "ids[]=" + id })]));
-        return PullRequestCard(result.GetProperty("issueCount").GetInt32(), shown.RootElement.GetProperty("data").GetProperty("nodes"));
+        try
+        {
+            var result = (await Query(token, find, new { q = search })).GetProperty("search");
+            var newest = result.GetProperty("nodes").EnumerateArray().Select(p => Text(p, "id")).ToArray();
+            var nodes = newest.Length == 0 ? result.GetProperty("nodes") : (await Query(token, read, new { ids = newest })).GetProperty("nodes");
+            int total = result.GetProperty("issueCount").GetInt32();
+            var card = PullRequestCard(total, nodes);
+            lastRead = (token, total, nodes);
+            return card;
+        }
+        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            rejected.Add(token);
+            return NoPullRequests("GitHub rejected the token");
+        }
+        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.TooManyRequests) { return Limited(token); }
     }
 
+    private static object NoPullRequests(string note) => new { total = 0, list = Array.Empty<object>(), note };
+
+    private object Limited(string token)
+    {
+        string note = $"GitHub limit until {quietUntil.ToLocalTime():t}";
+        // Only for the token that read it: another may belong to another account.
+        return lastRead is { } last && last.Token == token ? PullRequestCard(last.Total, last.Nodes, note) : NoPullRequests(note);
+    }
+
+    /// <summary>
+    /// One GraphQL query, returning its data. A rate limit sets <see cref="quietUntil"/> and is thrown as 429,
+    /// however GitHub reported it. The token goes to api.github.com only and is never part of an error.
+    /// </summary>
+    private async Task<JsonElement> Query(string token, string query, object variables)
+    {
+        // The first query can use up the limit, leaving none for the second.
+        if (DateTimeOffset.UtcNow < quietUntil) throw new HttpRequestException("GitHub rate limit", null, HttpStatusCode.TooManyRequests);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.github.com/graphql") { Content = JsonContent.Create(new { query, variables }) };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.UserAgent.ParseAdd("DeskCards");
+        using var response = await GitHub.SendAsync(request, stop.Token);
+        string body = await response.Content.ReadAsStringAsync(stop.Token);
+
+        bool spent = Header(response, "x-ratelimit-remaining") == "0";
+        DateTimeOffset? reset = spent && long.TryParse(Header(response, "x-ratelimit-reset"), out long at) ? DateTimeOffset.FromUnixTimeSeconds(at) : null;
+        var retry = response.Headers.RetryAfter;
+        DateTimeOffset? asked = retry?.Date ?? (retry?.Delta is { } delta ? DateTimeOffset.UtcNow + delta : null);
+        if (spent) quietUntil = reset ?? DateTimeOffset.UtcNow.AddMinutes(1);
+
+        bool limited = response.StatusCode == HttpStatusCode.TooManyRequests || response.StatusCode == HttpStatusCode.ServiceUnavailable && asked is not null
+            || response.StatusCode == HttpStatusCode.Forbidden && (spent || asked is not null || body.Contains("rate limit", StringComparison.OrdinalIgnoreCase));
+        if (!limited && response.IsSuccessStatusCode)
+        {
+            using var document = JsonDocument.Parse(body);
+            if (!document.RootElement.TryGetProperty("errors", out var errors)) return document.RootElement.GetProperty("data").Clone();
+            limited = errors.EnumerateArray().Any(e => Text(e, "type") is "RATE_LIMITED" or "RATE_LIMIT");
+            if (!limited) throw new HttpRequestException("GraphQL: " + Text(errors[0], "message"));
+        }
+        if (!limited) throw new HttpRequestException($"GitHub answered {(int)response.StatusCode}", null, response.StatusCode);
+        // With no time given, GitHub asks for at least a minute.
+        // A used-up limit's reset may be later than Retry-After, so the later of the two holds.
+        var until = asked ?? reset ?? DateTimeOffset.UtcNow.AddMinutes(1);
+        if (until > quietUntil) quietUntil = until;
+        throw new HttpRequestException("GitHub rate limit", null, HttpStatusCode.TooManyRequests);
+    }
+
+    private static string? Header(HttpResponseMessage response, string name) => response.Headers.TryGetValues(name, out var values) ? values.FirstOrDefault() : null;
+
     /// <summary>The card's data. It is read in full here, because it is sent after the JSON document is gone.</summary>
-    internal static object PullRequestCard(int total, JsonElement nodes) => new
+    internal static object PullRequestCard(int total, JsonElement nodes, string? note = null) => new
     {
         total,
+        note,
         list = nodes.EnumerateArray().Select(p => new
         {
             repo = Text(p.GetProperty("repository"), "name"), n = p.GetProperty("number").GetInt32(), title = Text(p, "title"),

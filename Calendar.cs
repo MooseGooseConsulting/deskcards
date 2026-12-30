@@ -84,15 +84,18 @@ internal static class CalendarAddresses
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, EntryPoint = "CredDeleteW")] private static extern bool CredDelete(string target, uint type, uint flags);
     [DllImport("advapi32.dll")] private static extern void CredFree(nint credential);
 
-    internal static string[] Load(string target = Target)
+    internal static string[] Load(string target = Target) => Split(Read(target) ?? "");
+
+    /// <summary>The text of a generic credential, or null when there is none.</summary>
+    internal static string? Read(string target)
     {
-        if (!CredRead(target, 1, 0, out nint found)) return [];
+        if (!CredRead(target, 1, 0, out nint found)) return null;
         try
         {
             var c = Marshal.PtrToStructure<Credential>(found);
             var bytes = new byte[c.BlobSize];
             Marshal.Copy(c.Blob, bytes, 0, bytes.Length);
-            return Split(Decode(bytes));
+            return Decode(bytes);
         }
         finally { CredFree(found); }
     }
