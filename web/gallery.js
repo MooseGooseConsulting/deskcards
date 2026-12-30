@@ -190,16 +190,16 @@ const b = bays(rack);
 b.set({
   disks: [{ id: "a", name: "A41C", size: "12 TB",
     temp: 40, hours: 9000, fault: "" }],
-  pools: [{ name: "tank", used: 0.16,
-    size: "54.6 TB", fault: "" }],
+  pools: [{ name: "tank", used: 0.42,
+    size: "40.0 TB", fault: "" }],
   note: "Last check found nothing to repair.",
 });
 b.activity({ a: 40 }); // MB/s
 ${loop("b")}`));
   const drives = bays($("bays"));
   live.push(drives);
-  const disks = [["A41C", 41, 43214], ["77QX", 41, 900], ["K2MN", 40, 5735], ["9PTR", 39, 48840], ["D08V", 40, 49155]].map(([id, temp, hours]) => ({ id, name: id, size: "12 TB", temp, hours, fault: "" }));
-  const pools = [{ name: "tank", used: 0.16, size: "54.6 TB", fault: "" }, { name: "fast", used: 0.31, size: "3.6 TB", fault: "" }];
+  const disks = [["A41C", 36, 21900], ["77QX", 38, 1300], ["K2MN", 35, 8100], ["9PTR", 37, 30600], ["D08V", 34, 12400]].map(([id, temp, hours]) => ({ id, name: id, size: "12 TB", temp, hours, fault: "" }));
+  const pools = [{ name: "tank", used: 0.42, size: "40.0 TB", fault: "" }, { name: "fast", used: 0.31, size: "3.6 TB", fault: "" }];
   const show = (d = disks, p = pools, note = "Last full check December 13 found nothing to repair.") => () => drives.set({ disks: d, pools: p, note });
   const change = (i, what) => disks.map((d, n) => (n === i ? { ...d, ...what } : d));
   choose(controls, "Health", [

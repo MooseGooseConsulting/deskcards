@@ -78,7 +78,7 @@ One sled per disk, then a bar per pool.
 - `bays(host)`
 - `set({ disks, pools, note })`
   - Disk: `{ id, name, size: "12 TB", temp, hours, fault: "" }`. `temp` is in °C; `temp` and `hours` may be `null`.
-  - Pool: `{ name, used: 0..1, size: "54.6 TB", fault: "" }`
+  - Pool: `{ name, used: 0..1, size: "40.0 TB", fault: "" }`
 - `activity({ [id]: megabytesPerSecond })`: blinks the lights.
 - `frame(t)`
 

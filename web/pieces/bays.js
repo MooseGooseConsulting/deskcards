@@ -2,7 +2,7 @@
 // writes, the tube is its temperature, and a disk with a fault lights its whole sled.
 //
 //   const b = bays(host);
-//   b.set({ disks: [{ id, name, size, temp, hours, fault: "" }], pools: [{ name, used: 0.16, size: "54.6 TB", fault: "" }], note });
+//   b.set({ disks: [{ id, name, size, temp, hours, fault: "" }], pools: [{ name, used: 0.42, size: "40.0 TB", fault: "" }], note });
 //   b.activity({ [id]: megabytesPerSecond });
 import { clamp, el } from "../kit.js";
 
