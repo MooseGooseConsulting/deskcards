@@ -127,6 +127,17 @@ public class GitHubTests
     }
 
     [Fact]
+    public async Task A_search_that_uses_up_the_limit_is_not_followed_by_the_second_query()
+    {
+        string reset = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds().ToString();
+        var github = new GitHubFake(Answer(Found, HttpStatusCode.OK, ("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", reset)));
+        using var feeds = Watching(github);
+
+        Assert.StartsWith("GitHub limit until", Note(await Card(feeds)));
+        Assert.Single(github.Asked);
+    }
+
+    [Fact]
     public async Task GraphQL_errors_sent_with_a_200_are_a_failure()
     {
         var github = new GitHubFake(Answer("""{"data":null,"errors":[{"type":"FORBIDDEN","message":"Not allowed here"}]}"""));

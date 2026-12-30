@@ -275,6 +275,8 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
     /// </summary>
     private async Task<JsonElement> Query(string token, string query, object variables)
     {
+        // The first query can use up the limit, leaving none for the second.
+        if (DateTimeOffset.UtcNow < quietUntil) throw new HttpRequestException("GitHub rate limit", null, HttpStatusCode.TooManyRequests);
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.github.com/graphql") { Content = JsonContent.Create(new { query, variables }) };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Headers.UserAgent.ParseAdd("DeskCards");
