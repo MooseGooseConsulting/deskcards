@@ -14,7 +14,10 @@
     <AppHostDotNetSearch>AppRelative;Global;EnvironmentVariable</AppHostDotNetSearch>
   </PropertyGroup>
   <ItemGroup>
-    <Resource Include="Fonts\*.ttf" />
+    <PackageReference Include="Ical.Net" Version="5.2.4" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
+    <Content Include="web\**" Exclude="web\sample-wall.jpg" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="drives.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
 

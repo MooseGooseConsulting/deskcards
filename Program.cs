@@ -41,11 +41,15 @@ internal sealed class LayoutSettings
     public bool Topmost { get; set; } = true;
     public int ActiveOpacity { get; set; } = 50;
     public int Scale { get; set; } = 100;
-    public string? TodoFeed { get; set; }
-    public bool TodoOnly { get; set; }
-    public double? TodoLeft { get; set; }
-    public double? TodoTop { get; set; }
-    public int TodoOpacity { get; set; } = 74;
+    public bool Desktop { get; set; }
+    public bool HideMonitors { get; set; }
+    public int IdleSeconds { get; set; } = 30;
+    public string? Station { get; set; }
+    public string? RackFeed { get; set; }
+    public string? RackName { get; set; }
+    public string? DriveHost { get; set; }
+    public string[]? PullRequestOwners { get; set; }
+    public bool Agents { get; set; }
 
     internal double BackdropOpacity(uint idleMilliseconds, bool hovering)
     {
@@ -74,7 +78,7 @@ internal sealed class WidgetHost
     private readonly SolidColorBrush boardInk = new(Color.FromRgb(17, 21, 29));
     private double backdropTarget;
     private readonly Window guide;
-    private readonly TodoCard? todos;
+    private Desk? desk;
     private readonly WidgetView[] meters;
     private readonly WidgetView shortcut;
     private readonly Forms.NotifyIcon tray;
@@ -100,7 +104,7 @@ internal sealed class WidgetHost
         this.inspect = inspect;
         streamActivity = preview ? null : new StreamActivity();
         state = preview ? MonitorState.Preview() : new MonitorState();
-        var power = preview ? null : new PowerMonitor();
+        PowerMonitor? power = null;
         layout = LoadLayout();
         boardInk.Opacity = backdropTarget = layout.BackdropOpacity(
             preview ? 90_000u : Native.IdleMilliseconds(), false);
@@ -153,7 +157,21 @@ internal sealed class WidgetHost
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add(monitorKey != 0 ? $"Show / hide monitors ({toggle})" : "Show / hide monitors",
             null, (_, _) => ToggleMonitors());
-        var idleItem = new Forms.ToolStripMenuItem("Reveal monitors after 30 seconds idle")
+        if (!preview)
+        {
+            var deskItem = new Forms.ToolStripMenuItem("Desktop") { Checked = layout.Desktop, CheckOnClick = true };
+            deskItem.CheckedChanged += (_, _) =>
+            {
+                layout.Desktop = deskItem.Checked;
+                if (layout.Desktop) StartDesk(); else { desk?.Dispose(); desk = null; }
+                SaveLayout();
+            };
+            menu.Items.Add(deskItem);
+            menu.Items.Add("Show the away view now", null, (_, _) => desk?.Rise());
+            menu.Items.Add("Connect a calendar…", null, (_, _) => { if (CalendarAddresses.Ask()) desk?.RefreshCalendar(); });
+            menu.Items.Add(new Forms.ToolStripSeparator());
+        }
+        var idleItem = new Forms.ToolStripMenuItem("Come up over apps after 30 seconds idle")
         { Checked = layout.Idle, Enabled = !preview, CheckOnClick = true };
         idleItem.CheckedChanged += (_, _) => { layout.Idle = idleItem.Checked; SaveLayout(); };
         menu.Items.Add(idleItem);
@@ -214,14 +232,15 @@ internal sealed class WidgetHost
         sampling = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         sampling.Tick += (_, _) =>
         {
-            // With only the to-do card up, nothing shows the hardware readings, so leave them alone.
-            if (layout.TodoOnly && todos is not null && !board.IsVisible && detail?.IsVisible != true)
+            // Nothing shows these readings while the monitor cards are hidden, so leave the hardware alone.
+            if (layout.HideMonitors && !board.IsVisible && detail?.IsVisible != true)
             {
                 if (++quietTicks % 5 == 0) UpdateStreaming();
                 return;
             }
             UpdateStreaming();
             if (!preview) state.Update();
+            power ??= preview ? null : new PowerMonitor();
             if (power is not null) state.UpdatePower(power.Latest);
             if (board.IsVisible) RefreshMonitors();
             if (detail?.IsVisible == true) RefreshDetails();
@@ -242,13 +261,9 @@ internal sealed class WidgetHost
         };
         Place(board, !preview && !primary);
         KeepOnScreen();
-        if (!preview && Uri.TryCreate(layout.TodoFeed, UriKind.Absolute, out var feed) && feed.Scheme is "http" or "https")
-        {
-            todos = new TodoCard(Overlay("DeskCards to-dos", TodoView.CardWidth, 200, new Grid()), layout, feed, SaveLayout);
-            todos.Start();
-            app.Exit += (_, _) => todos.Stop();
-        }
-        manuallyHidden = todos is not null && layout.TodoOnly;
+        if (!preview && layout.Desktop) StartDesk();
+        app.Exit += (_, _) => desk?.Dispose();
+        manuallyHidden = layout.HideMonitors;
         UpdateStreaming(initial: true);
         if (!manuallyHidden) ShowMonitors(false);
         TraceGuide();
@@ -260,6 +275,19 @@ internal sealed class WidgetHost
                 if (!guide.IsVisible) ToggleGuide();
                 else RefreshGuide();
             });
+    }
+
+    private void StartDesk()
+    {
+        desk?.Dispose();
+        var next = desk = new Desk(layout);
+        // Explorer owns the desktop, and takes our window with it when it restarts. Come back once it has settled.
+        next.Lost += async () =>
+        {
+            await System.Threading.Tasks.Task.Delay(4000);
+            if (ReferenceEquals(desk, next) && layout.Desktop) StartDesk();
+        };
+        next.Show();
     }
 
     internal static FrameworkElement MakeBoard(MonitorState state, bool preview, out WidgetView[] views)
@@ -366,8 +394,7 @@ internal sealed class WidgetHost
     {
         if (streamHidden) return;
         uint idleMilliseconds = preview ? 0u : Native.IdleMilliseconds();
-        bool idleNow = !preview && idleMilliseconds >= 30_000;
-        todos?.ComeForward(idleNow && layout.Idle);
+        bool idleNow = !preview && desk is null && idleMilliseconds >= 30_000;
         if (!manuallyHidden && layout.Idle && idleNow && !wasIdle)
         {
             if (!board.IsVisible || !board.Topmost) ShowMonitors(true);
@@ -405,7 +432,7 @@ internal sealed class WidgetHost
         bool active = streamActivity?.IsActive() == true;
         if (active == streamHidden) return;
         streamHidden = active;
-        todos?.SetVisible(!active);
+        desk?.SetVisible(!active);
         if (active)
         {
             restoreAfterStream = initial || (board.IsVisible && !idleOwnsBoard);
@@ -647,13 +674,15 @@ internal static partial class Native
 
     internal static void RaiseTopmost(nint hwnd) => SetWindowPos(hwnd, new nint(-1), 0, 0, 0, 0, 0x13);
 
-    internal static uint IdleMilliseconds()
+    internal static uint IdleMilliseconds() => (uint)Math.Min(IdleWatch.Milliseconds, uint.MaxValue);
+
+    internal static uint SystemIdleMilliseconds()
     {
         LastInput input = new() { Size = (uint)Marshal.SizeOf<LastInput>() };
         if (!GetLastInputInfo(ref input)) return 0;
-        // Injected input can carry a time slightly ahead of the clock. That is activity, not weeks of idling.
-        uint idle = unchecked((uint)Environment.TickCount - input.Tick);
-        return idle > int.MaxValue ? 0 : idle;
+        // Injected input can be stamped slightly ahead of the clock. That is activity, not weeks of idling.
+        int idle = unchecked(Environment.TickCount - (int)input.Tick);
+        return idle is < 0 and > -60_000 ? 0 : unchecked((uint)idle);
     }
 
     internal static string? ForegroundProcess()
@@ -674,6 +703,52 @@ internal static partial class Native
 
     internal static void SendToBottom(nint hwnd) => SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x0013);
 
+    internal static void DropToBottom(nint hwnd)
+    {
+        SetWindowPos(hwnd, new nint(-2), 0, 0, 0, 0, 0x0013);
+        SendToBottom(hwnd);
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct Box { internal int Left, Top, Right, Bottom; }
+    private delegate bool WindowCheck(nint hwnd, nint state);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCheck check, nint state);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Box box);
+    [DllImport("user32.dll")] private static extern int GetWindowRgn(nint hwnd, nint region);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
+    [DllImport("gdi32.dll")] private static extern int GetRgnBox(nint region, out Box box);
+    [DllImport("gdi32.dll")] private static extern int OffsetRgn(nint region, int x, int y);
+    [DllImport("gdi32.dll")] internal static extern nint CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll")] internal static extern nint CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+    [DllImport("gdi32.dll")] internal static extern int CombineRgn(nint into, nint a, nint b, int how);
+    [DllImport("gdi32.dll")] internal static extern bool DeleteObject(nint handle);
+    [DllImport("user32.dll")] internal static extern int SetWindowRgn(nint hwnd, nint region, bool redraw);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegisterWindowMessageW")] internal static extern uint RegisterWindowMessage(string name);
+
+    /// <summary>True when the windows above this one leave no more than a sliver of it showing.</summary>
+    internal static bool IsCovered(nint window)
+    {
+        if (!GetWindowRect(window, out var mine)) return false;
+        nint left = CreateRectRgn(0, 0, 0, 0);
+        if (GetWindowRgn(window, left) == 0) CombineRgn(left, left, left, 4);
+        OffsetRgn(left, mine.Left, mine.Top);
+        // EnumWindows goes from the top down, so everything before this window is above it.
+        EnumWindows((hwnd, _) =>
+        {
+            if (hwnd == window) return false;
+            // See-through overlays let clicks pass, and cloaked windows belong to another desktop.
+            if (!IsWindowVisible(hwnd) || (WindowStyle(hwnd) & 0x20) != 0 || !GetWindowRect(hwnd, out var b)) return true;
+            if (DwmGetWindowAttribute(hwnd, 14, out int cloaked, 4) == 0 && cloaked != 0) return true;
+            nint over = CreateRectRgn(b.Left, b.Top, b.Right, b.Bottom);
+            CombineRgn(left, left, over, 4);
+            DeleteObject(over);
+            return true;
+        }, 0);
+        int kind = GetRgnBox(left, out var rest);
+        DeleteObject(left);
+        return kind <= 1 || rest.Right - rest.Left < 60 || rest.Bottom - rest.Top < 60;
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern nint FindWindow(string className, string? title);
 
@@ -688,11 +763,6 @@ internal static class Program
     {
         if (args.Length == 1 && args[0] == "--check") return Check();
         bool preview = args.Contains("--preview");
-        if (args.Length is >= 2 and <= 4 && args[0] == "--todo-png")
-        {
-            RenderTodos(args[1], args.ElementAtOrDefault(2), args.ElementAtOrDefault(3));
-            return 0;
-        }
         if (args.Length == 2 && args[0] == "--sample-png")
         {
             RenderSample(args[1]);
@@ -731,35 +801,6 @@ internal static class Program
             }),
         }));
         return state.Cpu is not null && state.Memory is not null && state.Links is not null ? 0 : 1;
-    }
-
-    // Draws the to-do card over a picture ("-" for none), from sample items or a saved feed.
-    private static void RenderTodos(string path, string? picture, string? feed)
-    {
-        // Creating the application registers the pack:// scheme the bundled font is loaded through.
-        _ = new Application();
-        var card = new TodoView();
-        card.Show(feed is null ? TodoList.Sample(DateTime.Now) : TodoList.Parse(File.ReadAllText(feed), DateTime.Now));
-        var scene = new System.Windows.Controls.Border
-        {
-            Padding = new Thickness(36), Child = card,
-            Background = picture is null or "-"
-                ? new LinearGradientBrush(Color.FromRgb(29, 37, 52), Color.FromRgb(53, 46, 67), 30)
-                : new ImageBrush(new BitmapImage(new Uri(Path.GetFullPath(picture)))) { Stretch = Stretch.UniformToFill },
-        };
-        scene.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        scene.Arrange(new Rect(scene.DesiredSize));
-        SavePng(scene, scene.DesiredSize, path);
-    }
-
-    private static void SavePng(Visual visual, Size size, string path)
-    {
-        var image = new RenderTargetBitmap((int)Math.Ceiling(size.Width * 2), (int)Math.Ceiling(size.Height * 2), 192, 192, PixelFormats.Pbgra32);
-        image.Render(visual);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(image));
-        using var file = File.Create(path);
-        encoder.Save(file);
     }
 
     private static void RenderSample(string path)
