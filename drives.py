@@ -40,20 +40,21 @@ def vdevs(status):
 
 def smart(name, fault, run):
     """One disk's card entry, and its count of old read errors."""
+    # "standby,3" leaves a sleeping disk asleep and exits 3, which tells it apart from one that can't be read.
+    code, out = run("smartctl", "-j", "-n", "standby,3", "-i", "-H", "-A", "/dev/" + name)
     try:
-        s = json.loads(run("smartctl", "-j", "-n", "standby", "-i", "-H", "-A", "/dev/" + name)[1])
+        s = json.loads(out)
     except json.JSONDecodeError:
         s = {}
     raw = {a["id"]: a["raw"]["value"] for a in s.get("ata_smart_attributes", {}).get("table", [])}
     serial = s.get("serial_number", name)[-4:]
     bad = raw.get(197, 0) + raw.get(198, 0)
     passed = s.get("smart_status", {}).get("passed")
-    said = " ".join(m.get("string", "") for m in s.get("smartctl", {}).get("messages", []))
     if passed is False:
         fault = fault or "failing"
     elif bad or raw.get(5):
         fault = fault or f"{bad or raw[5]} bad sectors"
-    elif passed is None and not re.search(r"in (STANDBY|SLEEP)\b", said):
+    elif passed is None and code != 3:
         fault = fault or "can't be read"
     size = s.get("user_capacity", {}).get("bytes", 0) / 1e12
     disk = {"id": name, "name": serial, "size": f"{size:.0f} TB" if size else "", "temp": s.get("temperature", {}).get("current"),

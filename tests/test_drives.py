@@ -19,9 +19,8 @@ def status(*leaves, pool="alpha", state="ONLINE", scrub=0, errors="No known data
     return HEAD.format(pool=pool, state=state, scrub=scrub) + body + f"\nerrors: {errors}\n\n"
 
 
-def smart(passed=True, attributes=(), messages=()):
-    s = {"serial_number": "SAMPLE0001", "smartctl": {"messages": [{"string": m} for m in messages]},
-         "ata_smart_attributes": {"table": [{"id": i, "raw": {"value": v}} for i, v in attributes]}}
+def smart(passed=True, attributes=()):
+    s = {"serial_number": "SAMPLE0001", "ata_smart_attributes": {"table": [{"id": i, "raw": {"value": v}} for i, v in attributes]}}
     if passed is not None:
         s["smart_status"] = {"passed": passed}
     return json.dumps(s)
@@ -30,7 +29,8 @@ def smart(passed=True, attributes=(), messages=()):
 def health(text, readings={}, listing="alpha\t4000\t1000\tONLINE\n", seen=None, codes={}):
     def run(*command):
         if command[0] == "smartctl":
-            return 0, readings.get(command[-1][5:], smart())
+            reading = readings.get(command[-1][5:], smart())
+            return reading if isinstance(reading, tuple) else (0, reading)
         return codes.get(command[1], 0), text if command[1] == "status" else listing
     return drives.health(run, seen)
 
@@ -68,8 +68,8 @@ class Health(unittest.TestCase):
         text = status("/dev/sda1 ONLINE 0 0 0")
         for reading, fault in [
             ("", "can't be read"),
-            (smart(None, messages=["Smartctl open device: /dev/sda failed: No such device"]), "can't be read"),
-            (smart(None, messages=["Device is in STANDBY mode, exit(2)"]), ""),
+            ((2, smart(None)), "can't be read"),
+            ((3, smart(None)), ""),
             (smart(False), "failing"),
             (smart(attributes=[(197, 3)]), "3 bad sectors"),
         ]:

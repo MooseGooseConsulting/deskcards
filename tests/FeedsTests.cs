@@ -19,7 +19,7 @@ public class LastWordTests
         Assert.Equal((question, true), Feeds.LastWord(message));
 
     [Theory]
-    [InlineData("Per: \"I guess you could set it up that way, or not?\"")]
+    [InlineData("Sam: \"should we paint the shed green this year?\"")]
     [InlineData("The check reads your note, then decides: is this worth keeping for you?")]
     [InlineData("It checks one thing: do you already have this?")]
     [InlineData("> Can you do it today?\n\nDone, it is in place.")]
