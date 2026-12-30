@@ -10,10 +10,12 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Version>0.1.0</Version>
+    <DefaultItemExcludes>$(DefaultItemExcludes);calendar-tests\**</DefaultItemExcludes>
     <AppHostRelativeDotNet>..\..\Microsoft\dotnet</AppHostRelativeDotNet>
     <AppHostDotNetSearch>AppRelative;Global;EnvironmentVariable</AppHostDotNetSearch>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="calendar-tests" />
     <PackageReference Include="Ical.Net" Version="5.2.4" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
     <Content Include="web\**" Exclude="web\sample-wall.jpg" CopyToOutputDirectory="PreserveNewest" />
