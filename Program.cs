@@ -716,7 +716,35 @@ internal static partial class Native
     internal static void HideFromTaskbar(nint hwnd) =>
         SetWindowLongPtr(hwnd, -20, (GetWindowLongPtr(hwnd, -20) & ~0x00040000) | 0x00000080);
 
-    // Owned by the desktop, a window stays put when Win+D clears everything else.
+    internal delegate void WinEvent(nint hook, uint what, nint hwnd, int item, int child, uint thread, uint time);
+    [DllImport("user32.dll")] internal static extern nint SetWinEventHook(uint first, uint last, nint module, WinEvent call, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] internal static extern bool UnhookWinEvent(nint hook);
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint which);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint hwnd, System.Text.StringBuilder name, int size);
+
+    internal static bool DesktopIsAbove(nint hwnd)
+    {
+        nint desktop = FindWindow("Progman", null);
+        if (desktop == 0) return false;
+        for (nint w = GetWindow(hwnd, 3); w != 0; w = GetWindow(w, 3)) if (w == desktop) return true;
+        return false;
+    }
+
+    internal static bool DesktopIsInFront()
+    {
+        var name = new System.Text.StringBuilder(64);
+        GetClassName(GetForegroundWindow(), name, 64);
+        return name.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+    }
+
+    // Windows ignores a plain request to go to the top from a program in the background. Passing through topmost works.
+    internal static void LiftAboveDesktop(nint hwnd)
+    {
+        RaiseTopmost(hwnd);
+        SetWindowPos(hwnd, new nint(-2), 0, 0, 0, 0, 0x0013);
+    }
+
+    // Owned by the desktop, a window never falls behind it on its own. Win+D still does it: see Desk.FollowDesktop.
     internal static void RestOnDesktop(nint hwnd) => SetWindowLongPtr(hwnd, -8, FindWindow("Progman", null));
 
     internal static void SendToBottom(nint hwnd) => SetWindowPos(hwnd, 1, 0, 0, 0, 0, 0x0013);

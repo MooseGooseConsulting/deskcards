@@ -35,6 +35,9 @@ internal sealed class Desk : Form
     private bool pageReady, covered, wanted = true, closing;
     private int ticks;
     private long changed;
+    private bool lifted;
+    private nint frontHook;
+    private readonly Native.WinEvent frontChanged;
     private double[][] cards = [];
     private double[]? island;
 
@@ -52,6 +55,7 @@ internal sealed class Desk : Form
         Bounds = Screen.PrimaryScreen!.WorkingArea;
         feeds = new Feeds(layout, Post);
         timer.Tick += (_, _) => Tick();
+        frontChanged = (_, _, _, _, _, _, _) => FollowDesktop();
     }
 
     // No redirection bitmap: the page's own transparency goes straight to the desktop behind it.
@@ -74,6 +78,7 @@ internal sealed class Desk : Form
         Native.RestOnDesktop(Handle);
         Native.SendToBottom(Handle);
         IdleWatch.Attach(Handle);
+        frontHook = Native.SetWinEventHook(3, 3, 0, frontChanged, 0, 0, 0); // the window in front changed
         Shape();
     }
 
@@ -82,6 +87,7 @@ internal sealed class Desk : Form
         timer.Stop();
         pageReady = false;
         IdleWatch.Detach();
+        Native.UnhookWinEvent(frontHook);
         base.OnHandleDestroyed(e);
         if (!closing) Lost?.Invoke();
     }
@@ -180,6 +186,7 @@ internal sealed class Desk : Form
     {
         // Whatever happens to the page, never stay over the apps.
         if (mode is Mode.Leaving or Mode.Welcome && Environment.TickCount64 - changed > 30_000 || mode == Mode.Away && !pageReady) Settle();
+        FollowDesktop();
         if (!wanted || !pageReady) return;
         long idle = IdleWatch.Milliseconds;
         if (mode == Mode.Resting && layout.Idle && idle >= layout.IdleSeconds * 1000L && IdleWatch.ScreenIsFree()) Rise();
@@ -245,6 +252,17 @@ internal sealed class Desk : Form
             Native.DeleteObject(card);
         }
         Native.SetWindowRgn(Handle, region, true); // Windows owns the region from here
+    }
+
+    /// <summary>
+    /// Win+D brings the wallpaper up over everything, this window included, though the wallpaper owns it.
+    /// Go up with it, and back under the apps when one of them comes to the front again.
+    /// </summary>
+    private void FollowDesktop()
+    {
+        if (closing || !wanted || mode != Mode.Resting || !IsHandleCreated) return;
+        if (Native.DesktopIsAbove(Handle)) { Native.LiftAboveDesktop(Handle); lifted = true; Uncover(false); }
+        else if (lifted && !Native.DesktopIsInFront()) { Native.SendToBottom(Handle); lifted = false; }
     }
 
     private void LookForCover() => Uncover(Native.IsCovered(Handle));
