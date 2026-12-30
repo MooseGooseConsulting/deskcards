@@ -230,16 +230,16 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
 
     internal HttpClient GitHub = Http;
     internal Func<string?> Token = GitHubToken.Load;
-    private string? rejected;
+    private readonly HashSet<string> rejected = [];
     private DateTimeOffset quietUntil;
-    private (int Total, JsonElement Nodes)? lastRead;
+    private (string Token, int Total, JsonElement Nodes)? lastRead;
 
     internal async Task<object> PullRequests()
     {
         string? token = Token();
         if (token is null) return NoPullRequests("No GitHub token");
-        if (token == rejected) return NoPullRequests("GitHub rejected the token");
-        if (DateTimeOffset.UtcNow < quietUntil) return Limited();
+        if (rejected.Contains(token)) return NoPullRequests("GitHub rejected the token");
+        if (DateTimeOffset.UtcNow < quietUntil) return Limited(token);
         // Two small queries: asking for checks and mergeability on every one is far slower than on the 4 shown.
         string search = "is:pr is:open archived:false sort:updated-desc -head:renovate -head:dependabot " + string.Join(' ', layout.PullRequestOwners!.Select(o => "user:" + o));
         const string find = "query($q:String!){search(type:ISSUE,first:4,query:$q){issueCount nodes{... on PullRequest{id}}}}";
@@ -250,23 +250,26 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
             var result = (await Query(token, find, new { q = search })).GetProperty("search");
             var newest = result.GetProperty("nodes").EnumerateArray().Select(p => Text(p, "id")).ToArray();
             var nodes = newest.Length == 0 ? result.GetProperty("nodes") : (await Query(token, read, new { ids = newest })).GetProperty("nodes");
-            lastRead = (result.GetProperty("issueCount").GetInt32(), nodes);
-            return PullRequestCard(lastRead.Value.Total, nodes);
+            int total = result.GetProperty("issueCount").GetInt32();
+            var card = PullRequestCard(total, nodes);
+            lastRead = (token, total, nodes);
+            return card;
         }
         catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized)
         {
-            rejected = token;
+            rejected.Add(token);
             return NoPullRequests("GitHub rejected the token");
         }
-        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.TooManyRequests) { return Limited(); }
+        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.TooManyRequests) { return Limited(token); }
     }
 
     private static object NoPullRequests(string note) => new { total = 0, list = Array.Empty<object>(), note };
 
-    private object Limited()
+    private object Limited(string token)
     {
         string note = $"GitHub limit until {quietUntil.ToLocalTime():t}";
-        return lastRead is { } last ? PullRequestCard(last.Total, last.Nodes, note) : NoPullRequests(note);
+        // Only for the token that read it: another may belong to another account.
+        return lastRead is { } last && last.Token == token ? PullRequestCard(last.Total, last.Nodes, note) : NoPullRequests(note);
     }
 
     /// <summary>
@@ -287,7 +290,7 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
         DateTimeOffset? reset = spent && long.TryParse(Header(response, "x-ratelimit-reset"), out long at) ? DateTimeOffset.FromUnixTimeSeconds(at) : null;
         var retry = response.Headers.RetryAfter;
         DateTimeOffset? asked = retry?.Date ?? (retry?.Delta is { } delta ? DateTimeOffset.UtcNow + delta : null);
-        if (reset is not null) quietUntil = reset.Value;
+        if (spent) quietUntil = reset ?? DateTimeOffset.UtcNow.AddMinutes(1);
 
         bool limited = response.StatusCode == HttpStatusCode.TooManyRequests || response.StatusCode == HttpStatusCode.ServiceUnavailable && asked is not null
             || response.StatusCode == HttpStatusCode.Forbidden && (spent || asked is not null || body.Contains("rate limit", StringComparison.OrdinalIgnoreCase));
@@ -300,7 +303,9 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
         }
         if (!limited) throw new HttpRequestException($"GitHub answered {(int)response.StatusCode}", null, response.StatusCode);
         // With no time given, GitHub asks for at least a minute.
-        quietUntil = asked ?? reset ?? DateTimeOffset.UtcNow.AddMinutes(1);
+        // A used-up limit's reset may be later than Retry-After, so the later of the two holds.
+        var until = asked ?? DateTimeOffset.UtcNow.AddMinutes(1);
+        if (until > quietUntil) quietUntil = until;
         throw new HttpRequestException("GitHub rate limit", null, HttpStatusCode.TooManyRequests);
     }
 

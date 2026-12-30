@@ -103,7 +103,7 @@ public class GitHubTests
     public async Task A_rate_limit_stops_the_asking(HttpStatusCode status, string header, string value)
     {
         string body = status == HttpStatusCode.OK ? """{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}"""
-            : """{"message":"You have exceeded a rate limit"}""";
+            : header == "x-other" ? """{"message":"You have exceeded a rate limit"}""" : "{}";
         var github = new GitHubFake(Answer(body, status, (header, value)));
         using var feeds = Watching(github);
 
@@ -135,6 +135,57 @@ public class GitHubTests
 
         Assert.StartsWith("GitHub limit until", Note(await Card(feeds)));
         Assert.Single(github.Asked);
+    }
+
+    [Fact]
+    public async Task A_used_up_limit_with_no_reset_time_still_waits()
+    {
+        var github = new GitHubFake(Answer(Found, HttpStatusCode.OK, ("x-ratelimit-remaining", "0")));
+        using var feeds = Watching(github);
+
+        Assert.StartsWith("GitHub limit until", Note(await Card(feeds)));
+        Assert.Single(github.Asked);
+    }
+
+    [Fact]
+    public async Task A_short_Retry_After_does_not_cut_a_later_reset()
+    {
+        var reset = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds());
+        var github = new GitHubFake(Answer("{}", HttpStatusCode.Forbidden,
+            ("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", reset.ToUnixTimeSeconds().ToString()), ("retry-after", "60")));
+        using var feeds = Watching(github);
+
+        Assert.Equal($"GitHub limit until {reset.ToLocalTime():t}", Note(await Card(feeds)));
+    }
+
+    [Fact]
+    public async Task Another_token_is_not_shown_what_the_last_one_read()
+    {
+        var github = new GitHubFake(Answer(Found), Answer(Shown, HttpStatusCode.OK, ("x-ratelimit-remaining", "0")));
+        string token = Invented;
+        using var feeds = Watching(github, () => token);
+        await Card(feeds);
+
+        token = "invented-replacement";
+        var card = await Card(feeds);
+        Assert.StartsWith("GitHub limit until", Note(card));
+        Assert.Equal(0, card.GetProperty("list").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Every_rejected_token_is_remembered()
+    {
+        var no = Answer("{}", HttpStatusCode.Unauthorized);
+        var github = new GitHubFake(no, no);
+        string token = Invented;
+        using var feeds = Watching(github, () => token);
+        await Card(feeds);
+        token = "invented-replacement";
+        await Card(feeds);
+
+        token = Invented;
+        Assert.Equal("GitHub rejected the token", Note(await Card(feeds)));
+        Assert.Equal(2, github.Asked.Count);
     }
 
     [Fact]
