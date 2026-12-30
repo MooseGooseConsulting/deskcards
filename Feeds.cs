@@ -304,7 +304,7 @@ internal sealed partial class Feeds(LayoutSettings layout, Action<string> post) 
         if (!limited) throw new HttpRequestException($"GitHub answered {(int)response.StatusCode}", null, response.StatusCode);
         // With no time given, GitHub asks for at least a minute.
         // A used-up limit's reset may be later than Retry-After, so the later of the two holds.
-        var until = asked ?? DateTimeOffset.UtcNow.AddMinutes(1);
+        var until = asked ?? reset ?? DateTimeOffset.UtcNow.AddMinutes(1);
         if (until > quietUntil) quietUntil = until;
         throw new HttpRequestException("GitHub rate limit", null, HttpStatusCode.TooManyRequests);
     }
